@@ -1,0 +1,43 @@
+[project]
+name = "adlc-cloud"
+version = "0.1.0"
+description = "ADLC Cloud: control, execution and model planes behind one model gateway"
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi>=0.110",
+  "uvicorn>=0.29",
+  "pydantic>=2.6",
+  "pyyaml>=6.0",
+  "jsonschema>=4.21",
+  "httpx>=0.27",
+  "cryptography>=42",
+  "redis>=5.0",
+  "sqlalchemy>=2.0",
+]
+
+[project.optional-dependencies]
+orchestrator = ["temporalio>=1.5"]
+gateway = ["litellm>=1.40"]
+metering = ["confluent-kafka>=2.3", "clickhouse-connect>=0.7"]
+billing = ["stripe>=9.0"]
+dev = ["pytest>=8", "ruff>=0.4"]
+
+[project.scripts]
+adlc-edge = "adlc.edge.app:main"
+adlc-gateway = "adlc.model.gateway.app:main"
+adlc-basekit = "adlc.control.basekit.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/adlc"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"

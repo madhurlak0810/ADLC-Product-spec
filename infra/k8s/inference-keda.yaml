@@ -1,0 +1,41 @@
+# Self-hosted pool: vLLM (or SGLang, decided by P0-02) on the GPU node pool,
+# scaled by KEDA on inference queue depth rather than CPU.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: inference-coder-medium
+  labels: {app: inference, tier: medium}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: inference, tier: medium}}
+  template:
+    metadata:
+      labels: {app: inference, tier: medium}
+    spec:
+      nodeSelector: {adlc.io/pool: gpu}
+      tolerations: [{key: nvidia.com/gpu, operator: Exists, effect: NoSchedule}]
+      containers:
+        - name: vllm
+          image: vllm/vllm-openai:latest
+          args:
+            - --model=TODO-P0-02-coding-model
+            - --enable-prefix-caching
+            - --max-num-seqs=64
+          ports: [{containerPort: 8000}]
+          resources:
+            limits: {nvidia.com/gpu: 1}
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: inference-coder-medium
+spec:
+  scaleTargetRef: {name: inference-coder-medium}
+  minReplicaCount: 1
+  maxReplicaCount: 8
+  triggers:
+    - type: prometheus
+      metadata:
+        serverAddress: http://prometheus.monitoring:9090
+        query: sum(vllm:num_requests_waiting{tier="medium"})
+        threshold: "8"

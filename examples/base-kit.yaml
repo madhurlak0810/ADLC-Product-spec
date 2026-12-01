@@ -1,0 +1,20 @@
+org: acme-logistics
+language: {primary: typescript, secondary: [python]}
+app_context:
+  domain: freight brokerage
+  users: [dispatchers, carriers, finance]
+  glossary: kb://glossary.md
+stack:
+  frontend: nextjs
+  backend: nestjs
+  database: postgres
+  cloud: aws
+  ci: github-actions
+standards:
+  style: [eslint, prettier]
+  testing: {framework: vitest, min_coverage: 70}
+  security: [owasp-asvs-l1]
+  conventions: kb://coding-standards.md
+policies:
+  allowed_models: [hosted:*, byo:acme-azure]
+  data_residency: us

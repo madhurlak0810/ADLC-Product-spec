@@ -1,0 +1,18 @@
+name: adlc-spec
+version: 1.3.0
+phase: spec
+description: Turn an approved requirement into a spec with testable acceptance criteria.
+inputs:
+  requirement: {type: markdown, required: true}
+outputs:
+  spec: {schema: schemas/spec.json}
+model:
+  min_tier: medium
+  max_output_tokens: 2500
+context:
+  retrieve: {tags: [component, domain], top_k: 6, max_tokens: 3000}
+  repo_map: true
+  budget_tokens: 12000
+gates: [schema_valid, criteria_testable]
+tools: []
+evals: evals/golden/

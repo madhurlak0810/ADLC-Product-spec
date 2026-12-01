@@ -1,0 +1,7 @@
+input:
+  requirement: |
+    Finance users need an approval step before supplier invoices over $10,000 are paid.
+expect:
+  schema_valid: true
+  min_acceptance_criteria: 3
+  must_mention: [approval, "10,000"]

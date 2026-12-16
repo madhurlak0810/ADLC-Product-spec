@@ -53,7 +53,9 @@ async def chat_completions(
     schema = (body.response_format or {}).get("json_schema", {}).get("schema")
     try:
         result = await gateway.call(
-            CallContext(x_adlc_tenant, x_adlc_project, x_adlc_step_run, x_adlc_call_index, x_adlc_skill),
+            CallContext(
+                x_adlc_tenant, x_adlc_project, x_adlc_step_run, x_adlc_call_index, x_adlc_skill
+            ),
             RouteRequest(x_adlc_tenant, x_adlc_skill, min_tier, est_in, body.max_tokens),
             _policies.get(x_adlc_tenant),
             _registry.for_tenant(x_adlc_tenant),
@@ -65,11 +67,22 @@ async def chat_completions(
     return {
         "object": "chat.completion",
         "model": result.decision.endpoint.id,
-        "choices": [{"index": 0, "message": {"role": "assistant", "content": r.content},
-                     "finish_reason": "stop"}],
-        "usage": {"prompt_tokens": r.tokens_in, "completion_tokens": r.tokens_out,
-                  "prompt_tokens_details": {"cached_tokens": r.tokens_cached}},
-        "adlc": {"tier": result.decision.tier.label(), "router_reason": result.decision.reason_text},
+        "choices": [
+            {
+                "index": 0,
+                "message": {"role": "assistant", "content": r.content},
+                "finish_reason": "stop",
+            }
+        ],
+        "usage": {
+            "prompt_tokens": r.tokens_in,
+            "completion_tokens": r.tokens_out,
+            "prompt_tokens_details": {"cached_tokens": r.tokens_cached},
+        },
+        "adlc": {
+            "tier": result.decision.tier.label(),
+            "router_reason": result.decision.reason_text,
+        },
     }
 
 

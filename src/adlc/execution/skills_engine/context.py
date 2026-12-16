@@ -84,7 +84,9 @@ def assemble_context(
             used += d.tokens
         else:
             dropped.append(d.id)
-    rmap = truncate_to_tokens(repo_map, max(0, room - used)) if repo_map and room - used > 32 else ""
+    rmap = (
+        truncate_to_tokens(repo_map, max(0, room - used)) if repo_map and room - used > 32 else ""
+    )
 
     knowledge = "\n\n".join(f"<{d.kind} id={d.id}>\n{d.text}\n</{d.kind}>" for d in kept)
     context_block = "\n\n".join(

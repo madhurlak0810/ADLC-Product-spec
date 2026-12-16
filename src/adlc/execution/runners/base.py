@@ -42,8 +42,15 @@ class LocalSubprocessRunner:
         for g in gates:
             if g.command is None:
                 continue
-            p = subprocess.run(g.command, shell=True, cwd=ws.path, capture_output=True, text=True,
-                               timeout=self.timeout_s, check=False)
+            p = subprocess.run(
+                g.command,
+                shell=True,
+                cwd=ws.path,
+                capture_output=True,
+                text=True,
+                timeout=self.timeout_s,
+                check=False,
+            )
             results.append(GateResult(g.name, p.returncode == 0, (p.stdout + p.stderr)[-4000:]))
         return results
 

@@ -13,8 +13,10 @@ def main(argv: list[str] | None = None) -> int:
         print("usage: adlc-basekit <base-kit.yaml>", file=sys.stderr)
         return 2
     compiled = compile_basekit(load_basekit(Path(args[0]).read_text()))
-    print(f"--- org profile ({count_tokens(compiled.profile)} tokens, "
-          f"hash {compiled.profile_hash[:12]}) ---")
+    print(
+        f"--- org profile ({count_tokens(compiled.profile)} tokens, "
+        f"hash {compiled.profile_hash[:12]}) ---"
+    )
     print(compiled.profile)
     print("--- configs ---")
     for name in compiled.configs:

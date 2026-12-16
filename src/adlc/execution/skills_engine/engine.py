@@ -77,8 +77,9 @@ def _criteria_testable(output: dict, pkg: SkillPackage) -> GateResult:
         then = str(ac.get("then", "")).lower()
         if not then or any(v in then for v in _VAGUE):
             bad.append(ac.get("id", "?"))
-    return GateResult("criteria_testable", not bad,
-                      f"untestable 'then' in {', '.join(bad)}" if bad else "")
+    return GateResult(
+        "criteria_testable", not bad, f"untestable 'then' in {', '.join(bad)}" if bad else ""
+    )
 
 
 IN_ENGINE_GATES: dict[str, InEngineGate] = {
@@ -115,8 +116,11 @@ class SkillsEngine:
         m = pkg.manifest
         r = m.context.retrieve
         docs = self.context_store.retrieve(
-            step.tenant_id, step.text, {t: step.tags.get(t, []) for t in r.tags if t in step.tags},
-            r.top_k, r.max_tokens,
+            step.tenant_id,
+            step.text,
+            {t: step.tags.get(t, []) for t in r.tags if t in step.tags},
+            r.top_k,
+            r.max_tokens,
         )
         ctx = assemble_context(
             platform_text=PLATFORM_SYSTEM_TEXT,
@@ -127,8 +131,15 @@ class SkillsEngine:
             step_input=step.text,
             budget_tokens=m.context.budget_tokens,
         )
-        schema = {"type": "object", "properties": {k: pkg.output_schema(k) for k in m.outputs},
-                  "required": list(m.outputs)} if m.outputs else None
+        schema = (
+            {
+                "type": "object",
+                "properties": {k: pkg.output_schema(k) for k in m.outputs},
+                "required": list(m.outputs),
+            }
+            if m.outputs
+            else None
+        )
 
         messages = list(ctx.messages)
         escalations, repairs, call_index = 0, 0, 0
@@ -138,8 +149,15 @@ class SkillsEngine:
             est_in = sum(count_tokens(str(x["content"])) for x in messages)
             result = await self.gateway.call(
                 CallContext(step.tenant_id, step.project_id, step.step_run_id, call_index, m.ref),
-                RouteRequest(step.tenant_id, m.ref, m.model.tier, est_in, m.model.max_output_tokens,
-                             escalations=escalations, cached_fraction=prefix_tokens / max(est_in, 1)),
+                RouteRequest(
+                    step.tenant_id,
+                    m.ref,
+                    m.model.tier,
+                    est_in,
+                    m.model.max_output_tokens,
+                    escalations=escalations,
+                    cached_fraction=prefix_tokens / max(est_in, 1),
+                ),
                 policy,
                 endpoints,
                 ChatRequest(messages, m.model.max_output_tokens, schema),
@@ -149,10 +167,18 @@ class SkillsEngine:
             output, gate_results = self._check(pkg, basekit, step, result.response.content)
             if all(g.passed for g in gate_results):
                 self._emit_skill_run(step, m.ref)
-                return StepResult(output, call_index, result.decision.tier, gate_results, reasons,
-                                  ctx.tokens_by_section)
+                return StepResult(
+                    output,
+                    call_index,
+                    result.decision.tier,
+                    gate_results,
+                    reasons,
+                    ctx.tokens_by_section,
+                )
 
-            failures = "\n".join(f"- {g.gate}: {g.output[:800]}" for g in gate_results if not g.passed)
+            failures = "\n".join(
+                f"- {g.gate}: {g.output[:800]}" for g in gate_results if not g.passed
+            )
             if repairs < MAX_REPAIRS:
                 repairs += 1
             else:
@@ -165,7 +191,10 @@ class SkillsEngine:
             messages = [
                 *messages,
                 {"role": "assistant", "content": result.response.content},
-                {"role": "user", "content": f"The output failed these checks. Fix them:\n{failures}"},
+                {
+                    "role": "user",
+                    "content": f"The output failed these checks. Fix them:\n{failures}",
+                },
             ]
 
     def _check(
@@ -190,8 +219,14 @@ class SkillsEngine:
         return output, results
 
     def _emit_skill_run(self, step: StepInput, skill_ref: str) -> None:
-        self.sink.emit(self.signer.sign(SkillRunUsage(
-            idempotency_key=f"{step.step_run_id}:skill",
-            tenant_id=step.tenant_id, project_id=step.project_id, step_run_id=step.step_run_id,
-            skill=skill_ref,
-        )))
+        self.sink.emit(
+            self.signer.sign(
+                SkillRunUsage(
+                    idempotency_key=f"{step.step_run_id}:skill",
+                    tenant_id=step.tenant_id,
+                    project_id=step.project_id,
+                    step_run_id=step.step_run_id,
+                    skill=skill_ref,
+                )
+            )
+        )

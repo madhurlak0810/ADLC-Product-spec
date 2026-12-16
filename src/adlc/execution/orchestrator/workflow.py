@@ -13,6 +13,7 @@ from temporalio import activity, workflow
 
 PHASES = ["requirement", "spec", "plan", "build", "review", "release", "learn"]
 CHECKPOINT_PHASES = {"requirement", "spec", "plan", "build"}  # builder approves these artifacts
+ACTIVITY_TIMEOUT = timedelta(minutes=30)
 
 
 @dataclass
@@ -44,6 +45,7 @@ class PhaseOutput:
 
 # ---- activities (implemented by execution-plane workers) -------------------------------------
 
+
 @activity.defn
 async def pin_versions(inp: RunInput) -> PinnedVersions:
     raise NotImplementedError("read project.base_kit_version and registry catalogue")
@@ -61,6 +63,7 @@ async def open_pull_request(inp: RunInput, outputs: list[PhaseOutput]) -> str:
 
 # ---- workflow ---------------------------------------------------------------------------------
 
+
 @workflow.defn
 class ADLCRunWorkflow:
     def __init__(self) -> None:
@@ -77,28 +80,36 @@ class ADLCRunWorkflow:
 
     @workflow.run
     async def run(self, inp: RunInput) -> str:
-        opts = {"start_to_close_timeout": timedelta(minutes=30)}
-        pins = await workflow.execute_activity(pin_versions, inp, **opts)
+        pins = await workflow.execute_activity(
+            pin_versions, inp, start_to_close_timeout=ACTIVITY_TIMEOUT
+        )
         outputs: list[PhaseOutput] = []
         pr_url = ""
         for phase in PHASES:
             self.current_phase = phase
             if phase == "release":
-                pr_url = await workflow.execute_activity(open_pull_request, args=[inp, outputs], **opts)
+                pr_url = await workflow.execute_activity(
+                    open_pull_request, args=[inp, outputs], start_to_close_timeout=ACTIVITY_TIMEOUT
+                )
                 continue
             feedback = ""
             while True:
                 out = await workflow.execute_activity(
-                    run_phase, args=[inp, pins, phase, feedback], **opts
+                    run_phase,
+                    args=[inp, pins, phase, feedback],
+                    start_to_close_timeout=ACTIVITY_TIMEOUT,
                 )
                 if phase not in CHECKPOINT_PHASES:
                     break
                 self._approval = None
-                await workflow.wait_condition(lambda: self._approval is not None,
-                                              timeout=timedelta(days=14))
-                if self._approval.approved:
+                await workflow.wait_condition(
+                    lambda: self._approval is not None, timeout=timedelta(days=14)
+                )
+                approval = self._approval
+                assert approval is not None  # wait_condition guarantees this
+                if approval.approved:
                     break
-                feedback = self._approval.comments
+                feedback = approval.comments
             outputs.append(out)
         self.current_phase = "done"
         return pr_url

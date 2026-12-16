@@ -21,12 +21,23 @@ from adlc.model.autorouter.router import Autorouter, StaticPassRates, TenantMode
 from adlc.model.gateway.service import ModelGateway
 from adlc.model.tiers import Tier
 
-GOOD = json.dumps({"spec": {
-    "title": "Invoice approval", "summary": "Approve invoices over $10,000",
-    "components": ["invoices"],
-    "acceptance_criteria": [{"id": "AC-1", "given": "an invoice of $12,000",
-                             "when": "finance submits it", "then": "status is pending_approval"}],
-}})
+GOOD = json.dumps(
+    {
+        "spec": {
+            "title": "Invoice approval",
+            "summary": "Approve invoices over $10,000",
+            "components": ["invoices"],
+            "acceptance_criteria": [
+                {
+                    "id": "AC-1",
+                    "given": "an invoice of $12,000",
+                    "when": "finance submits it",
+                    "then": "status is pending_approval",
+                }
+            ],
+        }
+    }
+)
 VAGUE = GOOD.replace("status is pending_approval", "it works correctly")
 POLICY = TenantModelPolicy(["hosted:*"], "us", 100.0)
 
@@ -80,9 +91,16 @@ def test_consumer_dedupes_and_verifies(root, endpoints):
 
 
 def test_rating_traces_back_to_events():
-    e = ModelCallUsage(idempotency_key="s:call_0", tenant_id="t", project_id="p", step_run_id="s",
-                       skill="adlc-spec@1.3.0", model="hosted/coder-medium", tier="medium",
-                       tokens={"in": 4120, "cached": 3010, "out": 860})
+    e = ModelCallUsage(
+        idempotency_key="s:call_0",
+        tenant_id="t",
+        project_id="p",
+        step_run_id="s",
+        skill="adlc-spec@1.3.0",
+        model="hosted/coder-medium",
+        tier="medium",
+        tokens={"in": 4120, "cached": 3010, "out": 860},
+    )
     [line] = RatingService().rate([e])
     assert line.credits > 0 and line.event_keys == ["s:call_0"]
     byo = e.model_copy(update={"byo": True})

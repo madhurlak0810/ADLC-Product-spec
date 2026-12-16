@@ -1,13 +1,13 @@
 """Skill package format (principle 2: skills are data, not code).
 
-    <skill>/
-      SKILL.md       instructions the model reads once the skill is selected
-      skill.yaml     manifest (this model)
-      schemas/       JSON schemas for outputs
-      templates/     scaffolds and document templates
-      scripts/       deterministic helpers run in the sandbox
-      references/    extra material loaded only on request
-      evals/         golden cases that must pass before a version publishes
+<skill>/
+  SKILL.md       instructions the model reads once the skill is selected
+  skill.yaml     manifest (this model)
+  schemas/       JSON schemas for outputs
+  templates/     scaffolds and document templates
+  scripts/       deterministic helpers run in the sandbox
+  references/    extra material loaded only on request
+  evals/         golden cases that must pass before a version publishes
 """
 
 from __future__ import annotations

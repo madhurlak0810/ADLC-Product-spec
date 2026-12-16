@@ -46,7 +46,9 @@ class ImmutableVersionError(RuntimeError):
 
 
 class SkillRegistry:
-    def __init__(self, store: ObjectStore, evals: EvalRunner, sign=lambda digest: f"sha256:{digest}"):
+    def __init__(
+        self, store: ObjectStore, evals: EvalRunner, sign=lambda digest: f"sha256:{digest}"
+    ):
         self.store = store
         self.evals = evals
         self.sign = sign  # TODO: KMS-backed signing
@@ -63,18 +65,22 @@ class SkillRegistry:
         blob = _tar(pkg)
         digest = hashlib.sha256(blob).hexdigest()
         uri = self.store.put(f"skills/{owner}/{m.name}/{m.version}.tar.gz", blob)
-        rec = SkillVersionRecord(m.name, m.version, owner, uri, digest, self.sign(digest), status,
-                                 m.description)
+        rec = SkillVersionRecord(
+            m.name, m.version, owner, uri, digest, self.sign(digest), status, m.description
+        )
         self._versions[key] = rec
         return rec
 
     def catalogue(self, tenant_id: str) -> list[SkillVersionRecord]:
         """Latest version per skill visible to a tenant (platform + own forks; fork wins)."""
         latest: dict[str, SkillVersionRecord] = {}
-        for (owner, name, _), rec in sorted(self._versions.items(), key=lambda kv: _semver(kv[0][2])):
+        for (owner, name, _), rec in sorted(
+            self._versions.items(), key=lambda kv: _semver(kv[0][2])
+        ):
             visible = owner in ("platform", tenant_id)
-            if visible and (name not in latest or owner == tenant_id
-                            or latest[name].owner == "platform"):
+            if visible and (
+                name not in latest or owner == tenant_id or latest[name].owner == "platform"
+            ):
                 latest[name] = rec
         return list(latest.values())
 

@@ -13,7 +13,9 @@ from pydantic import TypeAdapter
 from adlc.common.events import EventSigner, ModelCallUsage, SkillRunUsage, UsageEventBase
 
 USAGE_TOPIC = "adlc.usage.v1"
-_event_adapter = TypeAdapter(ModelCallUsage | SkillRunUsage)
+_event_adapter: TypeAdapter[ModelCallUsage | SkillRunUsage] = TypeAdapter(
+    ModelCallUsage | SkillRunUsage
+)
 
 
 class KafkaSink:
@@ -26,8 +28,9 @@ class KafkaSink:
         self._topic = topic
 
     def emit(self, event: UsageEventBase) -> None:
-        self._p.produce(self._topic, key=event.tenant_id,
-                        value=event.model_dump_json(by_alias=True))
+        self._p.produce(
+            self._topic, key=event.tenant_id, value=event.model_dump_json(by_alias=True)
+        )
         self._p.poll(0)
 
 

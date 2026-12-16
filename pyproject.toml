@@ -20,7 +20,13 @@ orchestrator = ["temporalio>=1.5"]
 gateway = ["litellm>=1.40"]
 metering = ["confluent-kafka>=2.3", "clickhouse-connect>=0.7"]
 billing = ["stripe>=9.0"]
-dev = ["pytest>=8", "ruff>=0.4"]
+dev = [
+  "pytest>=8",
+  "ruff>=0.4",
+  "mypy>=1.10",
+  "types-PyYAML",
+  "types-jsonschema",
+]
 
 [project.scripts]
 adlc-edge = "adlc.edge.app:main"
@@ -41,3 +47,16 @@ testpaths = ["tests"]
 [tool.ruff]
 line-length = 100
 target-version = "py312"
+
+[tool.mypy]
+python_version = "3.12"
+mypy_path = "src"
+# Start non-strict; tighten module by module as the code settles.
+warn_unused_ignores = true
+warn_redundant_casts = true
+check_untyped_defs = false
+
+[[tool.mypy.overrides]]
+# Optional extras that the CI install (.[dev,orchestrator]) does not pull in.
+module = ["confluent_kafka.*", "clickhouse_connect.*", "stripe.*", "litellm.*"]
+ignore_missing_imports = true

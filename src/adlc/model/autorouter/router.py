@@ -18,7 +18,8 @@ COMFORTABLE_WINDOW_FRACTION = 0.6
 
 @dataclass
 class TenantModelPolicy:
-    allowed_models: list[str]  # Base Kit policies.allowed_models, e.g. ["hosted:*", "byo:acme-azure"]
+    # Base Kit policies.allowed_models, e.g. ["hosted:*", "byo:acme-azure"]
+    allowed_models: list[str]
     data_residency: str
     budget_credits_left: float
 

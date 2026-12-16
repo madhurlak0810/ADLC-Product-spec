@@ -22,10 +22,15 @@ def test_compile_is_deterministic_and_small(root):
 
 
 def _assemble(profile, docs=(), budget=4000, **kw):
-    return assemble_context(platform_text="PLATFORM", org_profile=profile,
-                            skill_instructions="SKILL", retrieved=list(docs),
-                            repo_map=kw.get("repo_map", ""), step_input="INPUT",
-                            budget_tokens=budget)
+    return assemble_context(
+        platform_text="PLATFORM",
+        org_profile=profile,
+        skill_instructions="SKILL",
+        retrieved=list(docs),
+        repo_map=kw.get("repo_map", ""),
+        step_input="INPUT",
+        budget_tokens=budget,
+    )
 
 
 def test_fixed_order_and_stable_prefix(root):

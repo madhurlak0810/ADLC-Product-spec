@@ -28,7 +28,9 @@ def build_repo_map(root: str | Path, max_tokens: int = 2000) -> str:
     for p in sorted(root.rglob("*")):
         if not p.is_file() or _SKIP & set(p.parts) or p.suffix not in _PATTERNS:
             continue
-        sigs = [m.group(0).strip() for m in _PATTERNS[p.suffix].finditer(p.read_text(errors="ignore"))]
+        sigs = [
+            m.group(0).strip() for m in _PATTERNS[p.suffix].finditer(p.read_text(errors="ignore"))
+        ]
         if sigs:
             lines.append(f"{p.relative_to(root)}:")
             lines.extend(f"  {s}" for s in sigs)

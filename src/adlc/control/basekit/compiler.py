@@ -83,14 +83,18 @@ def render_configs(kit: BaseKit) -> dict[str, str]:
     style = set(kit.standards.style)
     if "eslint" in style:
         out[".eslintrc.json"] = json.dumps(
-            {"root": True, "extends": ["eslint:recommended"],
-             "parserOptions": {"ecmaVersion": "latest", "sourceType": "module"}},
-            indent=2, sort_keys=True,
+            {
+                "root": True,
+                "extends": ["eslint:recommended"],
+                "parserOptions": {"ecmaVersion": "latest", "sourceType": "module"},
+            },
+            indent=2,
+            sort_keys=True,
         )
     if "prettier" in style:
         out[".prettierrc.json"] = json.dumps({"singleQuote": True, "printWidth": 100}, indent=2)
     if "python" in [kit.language.primary, *kit.language.secondary]:
-        out["ruff.toml"] = "line-length = 100\n[lint]\nselect = [\"E\", \"F\", \"I\", \"B\"]\n"
+        out["ruff.toml"] = 'line-length = 100\n[lint]\nselect = ["E", "F", "I", "B"]\n'
     t = kit.standards.testing
     if t and t.framework == "vitest":
         out["vitest.coverage.json"] = json.dumps(
@@ -118,8 +122,9 @@ def gate_set(kit: BaseKit) -> list[Gate]:
         )
         gates.append(Gate("tests", cmd, {"min_coverage": t.min_coverage}))
     if kit.standards.security:
-        gates.append(Gate("security", "semgrep --config auto --error",
-                          {"baselines": kit.standards.security}))
+        gates.append(
+            Gate("security", "semgrep --config auto --error", {"baselines": kit.standards.security})
+        )
     return gates
 
 

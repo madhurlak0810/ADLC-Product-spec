@@ -1,7 +1,7 @@
-.PHONY: install deps test lint run-edge run-gateway compile-basekit
+.PHONY: install deps test lint format format-check typecheck ci run-edge run-gateway compile-basekit
 
 install:
-	pip install -e '.[dev]'
+	pip install -e '.[dev,orchestrator]'
 
 deps:
 	docker compose up -d
@@ -11,6 +11,18 @@ test:
 
 lint:
 	ruff check src tests
+
+format:
+	ruff format src tests
+
+format-check:
+	ruff format --check src tests
+
+typecheck:
+	mypy src
+
+# Same steps, same order, as .github/workflows/ci.yml.
+ci: lint format-check typecheck test
 
 run-edge:
 	uvicorn adlc.edge.app:app --app-dir src --port 8080 --reload

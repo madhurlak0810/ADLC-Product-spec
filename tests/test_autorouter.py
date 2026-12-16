@@ -14,8 +14,13 @@ POLICY = TenantModelPolicy(["hosted:*", "byo:acme-azure"], "us", 100.0)
 
 
 def req(**kw):
-    base = {"tenant_id": "t_acme", "skill": "adlc-spec@1.3.0", "min_tier": Tier.MEDIUM,
-                "est_input_tokens": 5000, "est_output_tokens": 1000}
+    base = {
+        "tenant_id": "t_acme",
+        "skill": "adlc-spec@1.3.0",
+        "min_tier": Tier.MEDIUM,
+        "est_input_tokens": 5000,
+        "est_output_tokens": 1000,
+    }
     return RouteRequest(**{**base, **kw})
 
 
@@ -66,6 +71,4 @@ def test_open_circuit_is_skipped(endpoints):
 
 def test_budget_exhausted_blocks():
     with pytest.raises(NoRouteError):
-        Autorouter(StaticPassRates()).route(
-            req(), TenantModelPolicy(["hosted:*"], "us", 0.0), []
-        )
+        Autorouter(StaticPassRates()).route(req(), TenantModelPolicy(["hosted:*"], "us", 0.0), [])

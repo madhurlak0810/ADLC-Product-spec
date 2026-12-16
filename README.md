@@ -1,5 +1,7 @@
 # ADLC Cloud
 
+[![CI](https://github.com/madhurlak0810/ADLC-Product-spec/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/madhurlak0810/ADLC-Product-spec/actions/workflows/ci.yml)
+
 Code skeleton for the ADLC Cloud architecture (Nov 17, 2026). The code is split into a control
 plane, an execution plane and a model plane. Every model call goes through one gateway.
 
@@ -11,8 +13,8 @@ behind interfaces with stubs or `TODO`s.
 ## Quick start
 
 ```bash
-pip install -e '.[dev]'
-pytest -q                                   # 18 tests
+pip install -e '.[dev,orchestrator]'
+make ci                                     # ruff, ruff format, mypy, pytest (same as CI)
 python -m adlc.control.basekit.cli examples/base-kit.yaml
 docker compose up -d                        # Postgres+pgvector, Redis, Redpanda, ClickHouse, Temporal, MinIO, Vault
 uvicorn adlc.model.gateway.app:app --app-dir src --port 8090

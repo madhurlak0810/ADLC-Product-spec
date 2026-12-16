@@ -20,7 +20,9 @@ class StripeClient(Protocol):
     def report_usage(self, subscription_item: str, quantity: int, idempotency_key: str) -> None: ...
 
 
-def overage_credits(sub: Subscription, rated_total_to_date: float, already_reported: float) -> float:
+def overage_credits(
+    sub: Subscription, rated_total_to_date: float, already_reported: float
+) -> float:
     overage = max(0.0, rated_total_to_date - sub.included_credits)
     return max(0.0, overage - already_reported)
 

@@ -64,8 +64,9 @@ class BudgetGuard:
     def _keys(tenant_id: str, project_id: str, period: str) -> tuple[str, str]:
         return f"credits:{period}:{tenant_id}", f"credits:{period}:{tenant_id}:{project_id}"
 
-    def check_new_run(self, tenant_id: str, project_id: str, period: str,
-                      caps: BudgetCaps) -> BudgetDecision:
+    def check_new_run(
+        self, tenant_id: str, project_id: str, period: str, caps: BudgetCaps
+    ) -> BudgetDecision:
         tk, pk = self._keys(tenant_id, project_id, period)
         used = self.counter.get(tk)
         frac = used / caps.tenant_pool if caps.tenant_pool else 1.0

@@ -90,6 +90,8 @@ class ModelGateway:
             model=ep.id,
             tier=decision.tier.label(),
             byo=ep.provider == "byo",
-            tokens=TokenCounts(**{"in": resp.tokens_in}, cached=resp.tokens_cached, out=resp.tokens_out),
+            tokens=TokenCounts(
+                **{"in": resp.tokens_in}, cached=resp.tokens_cached, out=resp.tokens_out
+            ),
         )
         self.sink.emit(self.signer.sign(event))

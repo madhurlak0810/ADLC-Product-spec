@@ -48,7 +48,9 @@ class OpenAICompatibleAdapter:
     async def complete(self, endpoint: ModelEndpoint, req: ChatRequest) -> ChatResponse:
         headers = {}
         if endpoint.vault_secret_path and self.secrets:
-            headers["Authorization"] = f"Bearer {await self.secrets.get(endpoint.vault_secret_path)}"
+            headers["Authorization"] = (
+                f"Bearer {await self.secrets.get(endpoint.vault_secret_path)}"
+            )
         body: dict[str, Any] = {
             "model": endpoint.id.split("/", 1)[-1],
             "messages": req.messages,
@@ -63,7 +65,9 @@ class OpenAICompatibleAdapter:
                 "json_schema": {"name": "output", "schema": req.response_schema},
             }
         async with httpx.AsyncClient(timeout=self.timeout_s) as client:
-            r = await client.post(f"{endpoint.base_url}/chat/completions", json=body, headers=headers)
+            r = await client.post(
+                f"{endpoint.base_url}/chat/completions", json=body, headers=headers
+            )
             r.raise_for_status()
             data = r.json()
         usage = data.get("usage", {})
@@ -91,4 +95,6 @@ class FakeAdapter:
             raise RuntimeError(f"provider error from {endpoint.id}")
         content = self.responses.pop(0) if len(self.responses) > 1 else self.responses[0]
         tin = sum(len(str(m.get("content", ""))) // 4 for m in req.messages)
-        return ChatResponse(content, tokens_in=tin, tokens_cached=tin // 2, tokens_out=len(content) // 4)
+        return ChatResponse(
+            content, tokens_in=tin, tokens_cached=tin // 2, tokens_out=len(content) // 4
+        )

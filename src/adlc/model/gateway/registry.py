@@ -16,12 +16,33 @@ class EndpointRegistry:
         # Placeholder catalogue; real models and prices are decided by the P0-02 benchmark.
         return cls(
             [
-                ModelEndpoint("hosted/small", "hosted", Tier.SMALL, 0.05, 0.10, 32_000,
-                              base_url=self_hosted_base_url),
-                ModelEndpoint("hosted/coder-medium", "hosted", Tier.MEDIUM, 0.20, 0.60, 128_000,
-                              base_url=self_hosted_base_url),
-                ModelEndpoint("hosted/coder-large", "hosted", Tier.LARGE, 0.60, 1.80, 128_000,
-                              base_url=self_hosted_base_url),
+                ModelEndpoint(
+                    "hosted/small",
+                    "hosted",
+                    Tier.SMALL,
+                    0.05,
+                    0.10,
+                    32_000,
+                    base_url=self_hosted_base_url,
+                ),
+                ModelEndpoint(
+                    "hosted/coder-medium",
+                    "hosted",
+                    Tier.MEDIUM,
+                    0.20,
+                    0.60,
+                    128_000,
+                    base_url=self_hosted_base_url,
+                ),
+                ModelEndpoint(
+                    "hosted/coder-large",
+                    "hosted",
+                    Tier.LARGE,
+                    0.60,
+                    1.80,
+                    128_000,
+                    base_url=self_hosted_base_url,
+                ),
             ]
         )
 
@@ -41,6 +62,8 @@ class PolicyStore:
 
     def get(self, tenant_id: str) -> TenantModelPolicy:
         return self._policies.get(
-            tenant_id, TenantModelPolicy(allowed_models=["hosted:*"], data_residency="us",
-                                         budget_credits_left=float("inf"))
+            tenant_id,
+            TenantModelPolicy(
+                allowed_models=["hosted:*"], data_residency="us", budget_credits_left=float("inf")
+            ),
         )

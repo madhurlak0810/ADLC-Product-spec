@@ -44,4 +44,8 @@ jobs:
 
       - name: Test (pytest)
         if: ${{ !cancelled() }}
+        # Database tests start Postgres with testcontainers (Docker is on ubuntu-latest).
+        # ADLC_REQUIRE_DB makes them fail rather than skip if it cannot start.
+        env:
+          ADLC_REQUIRE_DB: "1"
         run: make test

@@ -17,6 +17,7 @@ pip install -e '.[dev,orchestrator]'
 make ci                                     # ruff, ruff format, mypy, pytest (same as CI)
 python -m adlc.control.basekit.cli examples/base-kit.yaml
 docker compose up -d                        # Postgres+pgvector, Redis, Redpanda, ClickHouse, Temporal, MinIO, Vault
+make migrate                                # apply migrations/ as adlc_migrator
 uvicorn adlc.model.gateway.app:app --app-dir src --port 8090
 ```
 
@@ -41,7 +42,14 @@ uvicorn adlc.model.gateway.app:app --app-dir src --port 8090
 
 Other parts of the repo:
 
-- `migrations/0001_init.sql`: the full data model, with Postgres row-level security on `tenant_id`.
+- `migrations/`: Alembic revisions, each running a raw SQL file from `migrations/sql/`.
+  `0001_init.sql` is the full data model, with Postgres row-level security on `tenant_id`.
+  Apply with `make migrate`; add one with `make migrate-new name=add_something`.
+  `infra/postgres/init/00_roles.sql` creates the two roles once per database: `adlc_migrator`
+  (owns the schema) and `adlc_app` (what services use; RLS applies to it). A Postgres volume
+  created before this needs `docker compose down -v` once so the bootstrap runs.
+- `src/adlc/common/db.py`: async engine and `tenant_session(ctx)`, which sets `app.tenant_id`
+  for the transaction. Without it, tenant tables return no rows.
 - `skills/adlc-spec/`: a reference skill package.
 - `examples/base-kit.yaml`: an example Base Kit.
 - `infra/`: Terraform outline, vLLM deployment scaled by KEDA, ClickHouse DDL.

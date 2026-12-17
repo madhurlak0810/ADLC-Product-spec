@@ -4,7 +4,12 @@ services:
     image: pgvector/pgvector:pg16
     environment: {POSTGRES_USER: adlc, POSTGRES_PASSWORD: adlc, POSTGRES_DB: adlc}
     ports: ["5432:5432"]
-    volumes: ["./migrations:/docker-entrypoint-initdb.d:ro"]
+    # Bootstrap only (roles, schema owner, pgvector). The schema itself comes from `make migrate`.
+    volumes: ["./infra/postgres/init:/docker-entrypoint-initdb.d:ro"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U adlc -d adlc"]
+      interval: 2s
+      retries: 30
 
   redis:
     image: redis:7
@@ -23,9 +28,12 @@ services:
 
   temporal:
     image: temporalio/auto-setup:latest
+    # Temporal keeps to its own databases, never the app's `adlc` database.
     environment: {DB: postgres12, DB_PORT: "5432", POSTGRES_USER: adlc, POSTGRES_PWD: adlc,
-                  POSTGRES_SEEDS: postgres}
-    depends_on: [postgres]
+                  POSTGRES_SEEDS: postgres, DBNAME: temporal,
+                  VISIBILITY_DBNAME: temporal_visibility}
+    depends_on:
+      postgres: {condition: service_healthy}
     ports: ["7233:7233"]
 
   minio:

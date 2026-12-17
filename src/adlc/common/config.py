@@ -10,6 +10,7 @@ def _env(name: str, default: str = "") -> str:
 class Settings:
     env: str = field(default_factory=lambda: _env("ADLC_ENV", "dev"))
     region: str = field(default_factory=lambda: _env("ADLC_REGION", "us"))
+    # The application role (adlc_app), so row-level security applies. See adlc.common.db.
     database_url: str = field(default_factory=lambda: _env("DATABASE_URL"))
     redis_url: str = field(default_factory=lambda: _env("REDIS_URL", "redis://localhost:6379/0"))
     kafka_brokers: str = field(default_factory=lambda: _env("KAFKA_BROKERS", "localhost:19092"))

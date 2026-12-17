@@ -1,10 +1,21 @@
-.PHONY: install deps test lint format format-check typecheck ci run-edge run-gateway compile-basekit
+.PHONY: install deps migrate migrate-new test lint format format-check typecheck ci run-edge run-gateway compile-basekit
 
 install:
 	pip install -e '.[dev,orchestrator]'
 
 deps:
 	docker compose up -d
+
+# Migrations run as the migration role, never the app role or the superuser.
+MIGRATION_DATABASE_URL ?= postgresql://adlc_migrator:adlc_migrator@localhost:5432/adlc
+export MIGRATION_DATABASE_URL
+
+migrate:
+	alembic upgrade head
+
+migrate-new:
+	@test -n "$(name)" || { echo "usage: make migrate-new name=add_something"; exit 1; }
+	PYTHONPATH=src python -m adlc.common.migrations new $(name)
 
 test:
 	python -m pytest -q

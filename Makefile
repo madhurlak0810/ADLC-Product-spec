@@ -1,5 +1,6 @@
 .PHONY: install deps dev dev-reset seed migrate migrate-new test lint format format-check typecheck \
-	ci run-edge run-gateway compile-basekit
+	ci run-edge run-gateway compile-basekit \
+	benchmark benchmark-validate benchmark-dry-run benchmark-report
 
 # Local config. `make dev` creates .env from .env.example on first run; every target then sees
 # its variables (DATABASE_URL, MINIO_ROOT_USER, ...). Nothing here needs .env to exist.
@@ -52,16 +53,16 @@ test:
 	python -m pytest -q
 
 lint:
-	ruff check src tests scripts
+	ruff check src tests scripts evals
 
 format:
-	ruff format src tests scripts
+	ruff format src tests scripts evals
 
 format-check:
-	ruff format --check src tests scripts
+	ruff format --check src tests scripts evals
 
 typecheck:
-	mypy src
+	mypy src evals/benchmark/adlc_bench
 
 # Same steps, same order, as .github/workflows/ci.yml.
 ci: lint format-check typecheck test
@@ -74,3 +75,23 @@ run-gateway:
 
 compile-basekit:
 	PYTHONPATH=src python -m adlc.control.basekit.cli examples/base-kit.yaml
+
+# P0-02 model benchmark (evals/benchmark/README.md). `benchmark` runs everything on a GPU host:
+# every self-hosted model on vLLM and SGLang, the frontier reference, the embedding models,
+# then writes evals/benchmark/results/<run>/results.md. Resume a run with RUN_ID=<id>.
+BENCH_ENV := PYTHONPATH=src:evals/benchmark
+
+benchmark:
+	evals/benchmark/run_all.sh
+
+# Checks the eval set (no GPU, no API keys): every task's reference passes, nothing passes free.
+benchmark-validate:
+	$(BENCH_ENV) python -m adlc_bench validate
+
+# The whole pipeline with built-in oracle/null models, to check the harness and the report.
+benchmark-dry-run:
+	$(BENCH_ENV) python -m adlc_bench run --dry-run --samples 1 --quiet
+
+benchmark-report:
+	@test -n "$(run)" || { echo "usage: make benchmark-report run=evals/benchmark/results/<id>"; exit 1; }
+	$(BENCH_ENV) python -m adlc_bench report $(run)

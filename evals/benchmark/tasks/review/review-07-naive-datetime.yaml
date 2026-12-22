@@ -1,0 +1,45 @@
+id: review-07-naive-datetime
+category: review
+title: Invite expiry compares a naive datetime with an aware one
+source: src/adlc/control/identity/service.py (tenant invites)
+context: |
+  Adds expiry to tenant invites: an invite is valid for 7 days. `invite.created_at` is loaded
+  from Postgres as a timezone-aware UTC datetime.
+before:
+  adlc/identity/invites.py: |
+    class InviteError(Exception):
+        pass
+
+
+    def accept(invite, user):
+        if invite.used:
+            raise InviteError("invite already used")
+        invite.used = True
+        return {"tenant_id": invite.tenant_id, "user": user, "role": invite.role}
+after:
+  adlc/identity/invites.py: |
+    from datetime import datetime, timedelta
+
+    INVITE_TTL = timedelta(days=7)
+
+
+    class InviteError(Exception):
+        pass
+
+
+    def accept(invite, user):
+        if invite.used:
+            raise InviteError("invite already used")
+        if datetime.utcnow() > invite.created_at + INVITE_TTL:
+            raise InviteError("invite expired")
+        invite.used = True
+        return {"tenant_id": invite.tenant_id, "user": user, "role": invite.role}
+bugs:
+  - id: B1
+    file: adlc/identity/invites.py
+    anchor: "datetime.utcnow() > invite.created_at"
+    keywords: [naive, aware, timezone, tz, utc, typeerror, offset]
+max_findings: 2
+reference:
+  findings:
+    - {file: adlc/identity/invites.py, line: 13, severity: bug, summary: "datetime.utcnow() is naive while created_at is timezone-aware; comparing them raises TypeError, so every accept fails. Use datetime.now(timezone.utc)."}

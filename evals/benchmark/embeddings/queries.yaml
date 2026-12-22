@@ -1,0 +1,47 @@
+# Retrieval queries over this repository. Each names the one file that answers it.
+# Written the way an engineer asks the context store a question, not copied from the code.
+queries:
+  - query: Where do we stop a tenant from starting a new run once their credits run out?
+    file: src/adlc/edge/budget.py
+  - query: How are duplicate usage events dropped before they reach billing?
+    file: src/adlc/metering/pipeline.py
+  - query: Where are usage events signed and how is a signature checked?
+    file: src/adlc/common/events.py
+  - query: How many credits does a model call cost, and how do cached tokens change that?
+    file: src/adlc/control/billing/rating.py
+  - query: How is the cheapest model chosen for a step given the tenant's allowed models?
+    file: src/adlc/model/autorouter/router.py
+  - query: What happens when a provider starts returning lots of errors?
+    file: src/adlc/model/autorouter/circuit_breaker.py
+  - query: What order do prompt sections go in and what gets trimmed when over budget?
+    file: src/adlc/execution/skills_engine/context.py
+  - query: How many repair attempts does a failing step get before it escalates a tier?
+    file: src/adlc/execution/skills_engine/engine.py
+  - query: How is a token count estimated for budgets?
+    file: src/adlc/common/tokens.py
+  - query: Which table stores embeddings for retrieved specs and lessons?
+    file: migrations/sql/0001_init.sql
+  - query: How does the inference deployment autoscale on queue depth?
+    file: infra/k8s/inference-keda.yaml
+  - query: Where is the Base Kit compiled into the org profile and gate list?
+    file: src/adlc/control/basekit/compiler.py
+  - query: What fields does a skill manifest have and how is a skill package loaded?
+    file: src/adlc/control/skill_registry/manifest.py
+  - query: Why can a published skill version never be overwritten?
+    file: src/adlc/control/skill_registry/registry.py
+  - query: How does the workflow wait for a human approval before continuing?
+    file: src/adlc/execution/orchestrator/workflow.py
+  - query: Where are API keys for bring-your-own model endpoints injected into requests?
+    file: src/adlc/model/adapters/base.py
+  - query: How does the gateway retry a failed model call and emit usage?
+    file: src/adlc/model/gateway/service.py
+  - query: Where is the database session scoped to one tenant for row-level security?
+    file: src/adlc/common/db.py
+  - query: Which ClickHouse table receives usage events and how are duplicates collapsed?
+    file: infra/clickhouse/001_usage.sql
+  - query: What does an acceptance criterion in a spec have to contain?
+    file: skills/adlc-spec/schemas/spec.json
+  - query: Which database roles exist and which one do services connect as?
+    file: infra/postgres/init/00_roles.sql
+  - query: How is the symbol outline of a repository built for the model's context?
+    file: src/adlc/execution/context_store/repo_map.py

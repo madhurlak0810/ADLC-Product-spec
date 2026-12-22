@@ -1,0 +1,172 @@
+id: code-03-circuit-half-open
+category: code
+kind: single-file
+title: Half-open circuit breaker lets only one probe through
+source: src/adlc/model/autorouter/circuit_breaker.py
+instruction: |
+  In adlc_mini/breaker.py, once the cooldown passes `is_open` closes the breaker completely and
+  all traffic floods back to an endpoint that may still be down. Add a proper half-open state:
+  - after `cooldown_s` has passed since opening, the first `is_open(endpoint)` call returns
+    False (that caller is the probe) and every further call returns True until the probe's
+    result is recorded;
+  - `record(endpoint, ok=True)` while half-open closes the breaker and clears its window;
+  - `record(endpoint, ok=False)` while half-open opens it again with a fresh cooldown starting
+    at that moment.
+  Keep the existing opening rule and constructor arguments.
+files:
+  adlc_mini/__init__.py: ""
+  adlc_mini/breaker.py: |
+    """Per-endpoint circuit breaker."""
+
+    import time
+    from collections import deque
+    from dataclasses import dataclass, field
+
+
+    @dataclass
+    class _Window:
+        results: deque = field(default_factory=deque)
+        opened_at: float | None = None
+
+
+    class CircuitBreaker:
+        def __init__(self, error_threshold=0.25, window_s=60.0, min_calls=20, cooldown_s=30.0,
+                     clock=time.monotonic):
+            self.error_threshold = error_threshold
+            self.window_s = window_s
+            self.min_calls = min_calls
+            self.cooldown_s = cooldown_s
+            self._clock = clock
+            self._windows: dict[str, _Window] = {}
+
+        def record(self, endpoint_id: str, ok: bool) -> None:
+            w = self._windows.setdefault(endpoint_id, _Window())
+            now = self._clock()
+            w.results.append((now, ok))
+            while w.results and w.results[0][0] < now - self.window_s:
+                w.results.popleft()
+            errors = sum(1 for _, r in w.results if not r)
+            if len(w.results) >= self.min_calls and errors / len(w.results) >= self.error_threshold:
+                w.opened_at = now
+
+        def is_open(self, endpoint_id: str) -> bool:
+            w = self._windows.get(endpoint_id)
+            if not w or w.opened_at is None:
+                return False
+            if self._clock() - w.opened_at >= self.cooldown_s:
+                w.opened_at = None
+                w.results.clear()
+                return False
+            return True
+tests:
+  tests/test_breaker.py: |
+    from adlc_mini.breaker import CircuitBreaker
+
+
+    class Clock:
+        def __init__(self):
+            self.t = 0.0
+
+        def __call__(self):
+            return self.t
+
+
+    def tripped():
+        c = Clock()
+        b = CircuitBreaker(min_calls=4, cooldown_s=30, clock=c)
+        for _ in range(4):
+            b.record("e", False)
+        return b, c
+
+
+    def test_opens():
+        b, _ = tripped()
+        assert b.is_open("e")
+
+
+    def test_single_probe():
+        b, c = tripped()
+        c.t = 31
+        assert b.is_open("e") is False
+        assert b.is_open("e") is True
+        assert b.is_open("e") is True
+
+
+    def test_probe_success_closes():
+        b, c = tripped()
+        c.t = 31
+        assert not b.is_open("e")
+        b.record("e", True)
+        assert not b.is_open("e")
+        assert not b.is_open("e")
+        b.record("e", False)  # one failure in a fresh window does not reopen
+        assert not b.is_open("e")
+
+
+    def test_probe_failure_reopens_with_fresh_cooldown():
+        b, c = tripped()
+        c.t = 31
+        assert not b.is_open("e")
+        b.record("e", False)
+        c.t = 50
+        assert b.is_open("e")
+        c.t = 62
+        assert not b.is_open("e")  # 31 + 30 has passed: next probe
+        assert b.is_open("e")
+
+
+    def test_other_endpoints_unaffected():
+        b, _ = tripped()
+        assert not b.is_open("other")
+reference:
+  files:
+    adlc_mini/breaker.py: |
+      """Per-endpoint circuit breaker."""
+
+      import time
+      from collections import deque
+      from dataclasses import dataclass, field
+
+
+      @dataclass
+      class _Window:
+          results: deque = field(default_factory=deque)
+          opened_at: float | None = None
+          probing: bool = False
+
+
+      class CircuitBreaker:
+          def __init__(self, error_threshold=0.25, window_s=60.0, min_calls=20, cooldown_s=30.0,
+                       clock=time.monotonic):
+              self.error_threshold = error_threshold
+              self.window_s = window_s
+              self.min_calls = min_calls
+              self.cooldown_s = cooldown_s
+              self._clock = clock
+              self._windows: dict[str, _Window] = {}
+
+          def record(self, endpoint_id: str, ok: bool) -> None:
+              w = self._windows.setdefault(endpoint_id, _Window())
+              now = self._clock()
+              if w.probing:
+                  w.probing = False
+                  w.results.clear()
+                  w.opened_at = None if ok else now
+                  return
+              w.results.append((now, ok))
+              while w.results and w.results[0][0] < now - self.window_s:
+                  w.results.popleft()
+              errors = sum(1 for _, r in w.results if not r)
+              if len(w.results) >= self.min_calls and errors / len(w.results) >= self.error_threshold:
+                  w.opened_at = now
+
+          def is_open(self, endpoint_id: str) -> bool:
+              w = self._windows.get(endpoint_id)
+              if not w or w.opened_at is None:
+                  return False
+              if w.probing:
+                  return True
+              if self._clock() - w.opened_at >= self.cooldown_s:
+                  w.probing = True
+                  return False
+              return True

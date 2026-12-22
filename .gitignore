@@ -10,3 +10,5 @@ node_modules/
 .next/
 .terraform/
 *.tfstate*
+# Benchmark runs (the decisive run's results.md is copied into docs/decisions/)
+evals/benchmark/results/

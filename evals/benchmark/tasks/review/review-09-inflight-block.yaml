@@ -1,0 +1,41 @@
+id: review-09-inflight-block
+category: review
+title: Budget cap now stops runs that are already in flight
+source: src/adlc/edge/budget.py ("a cap blocks new runs but never stops one midway")
+context: |
+  Hardens the budget guard: refuse to record credits that would take the tenant over its pool.
+  Invariant from the spec: a budget cap blocks new runs only, never a run in flight.
+before:
+  adlc/edge/budget.py: |
+    class BudgetGuard:
+        def __init__(self, counter):
+            self.counter = counter
+
+        def record(self, tenant_id, project_id, period, credits):
+            self.counter.incr(f"credits:{period}:{tenant_id}", credits)
+            self.counter.incr(f"credits:{period}:{tenant_id}:{project_id}", credits)
+after:
+  adlc/edge/budget.py: |
+    class BudgetExceeded(Exception):
+        pass
+
+
+    class BudgetGuard:
+        def __init__(self, counter):
+            self.counter = counter
+
+        def record(self, tenant_id, project_id, period, credits, pool):
+            used = self.counter.get(f"credits:{period}:{tenant_id}")
+            if used + credits > pool:
+                raise BudgetExceeded("tenant credit pool exhausted")
+            self.counter.incr(f"credits:{period}:{tenant_id}", credits)
+            self.counter.incr(f"credits:{period}:{tenant_id}:{project_id}", credits)
+bugs:
+  - id: B1
+    file: adlc/edge/budget.py
+    anchor: "if used + credits > pool:"
+    keywords: [in flight, in-flight, running, midway, mid-run, already started, invariant, new runs]
+max_findings: 2
+reference:
+  findings:
+    - {file: adlc/edge/budget.py, line: 11, severity: bug, summary: "record() runs after each model call of a run that already started, so raising here stops runs in flight, which breaks the invariant that caps only block new runs; it also drops the usage."}

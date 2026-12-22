@@ -1,0 +1,82 @@
+id: code-02-policy-match
+category: code
+kind: single-file
+title: Deny entries in a tenant's allowed_models policy
+source: src/adlc/model/autorouter/router.py (TenantModelPolicy.allows) and Base Kit policies.allowed_models
+instruction: |
+  Base Kit `policies.allowed_models` is a list of patterns such as `hosted:*` or
+  `byo:acme-azure`, matched against an endpoint's policy key (`provider:name`). Customers now
+  need deny entries: a pattern starting with `!` (for example `!hosted:coder-large`) excludes
+  matching keys even if another pattern allows them.
+
+  Implement `allows(policy_key: str, patterns: list[str]) -> bool` in adlc_mini/policy.py:
+  - `*` matches any run of characters (including none) and `?` one character; nothing else is
+    special (so `[` and `]` are literal); matching is case-sensitive and covers the whole key;
+  - a key is allowed when at least one non-`!` pattern matches it and no `!` pattern does;
+  - an empty pattern list allows nothing.
+files:
+  adlc_mini/__init__.py: ""
+  adlc_mini/policy.py: |
+    """Tenant model policy matching."""
+
+
+    def allows(policy_key: str, patterns: list[str]) -> bool:
+        raise NotImplementedError
+tests:
+  tests/test_policy.py: |
+    from adlc_mini.policy import allows
+
+
+    def test_wildcards():
+        assert allows("hosted:coder-medium", ["hosted:*"])
+        assert allows("hosted:small", ["hosted:smal?"])
+        assert not allows("byo:acme", ["hosted:*"])
+        assert allows("byo:acme-azure", ["byo:acme-azure"])
+        assert not allows("byo:acme-azure-2", ["byo:acme-azure"])
+
+
+    def test_deny_wins():
+        pats = ["hosted:*", "!hosted:coder-large"]
+        assert allows("hosted:coder-medium", pats)
+        assert not allows("hosted:coder-large", pats)
+        assert not allows("hosted:coder-large", ["!hosted:coder-large", "hosted:*"])
+
+
+    def test_deny_only_allows_nothing():
+        assert not allows("hosted:small", ["!byo:*"])
+        assert not allows("hosted:small", [])
+
+
+    def test_case_and_literals():
+        assert not allows("Hosted:small", ["hosted:*"])
+        assert allows("byo:[eu]", ["byo:[eu]"])
+        assert not allows("byo:e", ["byo:[eu]"])
+reference:
+  files:
+    adlc_mini/policy.py: |
+      """Tenant model policy matching."""
+
+      import re
+
+
+      def _compile(pattern: str) -> re.Pattern[str]:
+          out = []
+          for ch in pattern:
+              if ch == "*":
+                  out.append(".*")
+              elif ch == "?":
+                  out.append(".")
+              else:
+                  out.append(re.escape(ch))
+          return re.compile("".join(out), re.DOTALL)
+
+
+      def allows(policy_key: str, patterns: list[str]) -> bool:
+          allowed = False
+          for p in patterns:
+              deny = p.startswith("!")
+              if _compile(p[1:] if deny else p).fullmatch(policy_key):
+                  if deny:
+                      return False
+                  allowed = True
+          return allowed

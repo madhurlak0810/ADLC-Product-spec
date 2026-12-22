@@ -1,0 +1,42 @@
+id: review-01-project-cap
+category: review
+title: Project budget cap check lets one extra run through
+source: src/adlc/edge/budget.py (BudgetGuard.check_new_run)
+context: |
+  Adds per-project budget caps to the budget guard. A project whose credits used have reached
+  its cap must not start new runs.
+before:
+  adlc/edge/budget.py: |
+    class BudgetGuard:
+        def __init__(self, counter):
+            self.counter = counter
+
+        def check_new_run(self, tenant_id, project_id, period, pool):
+            used = self.counter.get(f"credits:{period}:{tenant_id}")
+            if pool and used >= pool:
+                return False, "tenant credit pool exhausted"
+            return True, ""
+after:
+  adlc/edge/budget.py: |
+    class BudgetGuard:
+        def __init__(self, counter):
+            self.counter = counter
+
+        def check_new_run(self, tenant_id, project_id, period, pool, project_caps):
+            used = self.counter.get(f"credits:{period}:{tenant_id}")
+            if pool and used >= pool:
+                return False, "tenant credit pool exhausted"
+            cap = project_caps.get(project_id)
+            project_used = self.counter.get(f"credits:{period}:{tenant_id}:{project_id}")
+            if cap is not None and project_used > cap:
+                return False, "project budget cap reached"
+            return True, ""
+bugs:
+  - id: B1
+    file: adlc/edge/budget.py
+    anchor: "project_used > cap"
+    keywords: [">=", "equal", "off-by-one", "off by one", "reached", "exactly", "at the cap", "boundary"]
+max_findings: 2
+reference:
+  findings:
+    - {file: adlc/edge/budget.py, line: 11, severity: bug, summary: "Uses > instead of >=, so a project whose usage exactly equals its cap (cap reached) can still start runs; off-by-one."}

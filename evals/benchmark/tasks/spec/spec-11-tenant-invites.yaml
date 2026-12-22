@@ -1,0 +1,25 @@
+id: spec-11-tenant-invites
+category: spec
+title: Invite users to a tenant with a role
+source: ADLC identity service (control/identity/service.py)
+requirement: |
+  Owners and admins invite colleagues by email with a role (admin, member or approver). The
+  invite link works once and expires after 7 days. Admins cannot invite owners. Removing a user
+  revokes their sessions immediately.
+repo_map: [edge, identity, skill_registry, basekit, billing, orchestrator, skills_engine, runners,
+  context_store, gateway, autorouter, adapters, metering, observability, web-console, notifications]
+expect:
+  min_acceptance_criteria: 4
+  must_mention: [["7 days", "7-day", "seven days"], ["once", "single-use", "single use", "already used"], owner, revok]
+  components: [identity]
+reference:
+  spec:
+    title: Role-based tenant invites
+    summary: Owners and admins invite users by email with a role; links are single-use and expire after 7 days; admins cannot create owners; removal revokes sessions at once.
+    components: [identity, web-console, notifications, edge]
+    acceptance_criteria:
+      - {id: AC-1, given: "an admin invites bob@example.com as member", when: "Bob opens the link within 7 days", then: "Bob joins the tenant with role member"}
+      - {id: AC-2, given: "an invite link that has been used once", when: "it is opened again", then: "the page shows 'invite already used' and no membership is created"}
+      - {id: AC-3, given: "an invite sent 8 days ago", when: "it is opened", then: "the page shows 'invite expired'"}
+      - {id: AC-4, given: "an admin", when: "they invite someone with role owner", then: "the request is rejected with 403"}
+      - {id: AC-5, given: "a removed user with an active session token", when: "the token is next used at the edge", then: "the edge returns 401 and the session is revoked"}

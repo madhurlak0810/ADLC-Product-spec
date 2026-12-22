@@ -1,0 +1,25 @@
+id: spec-09-profile-size
+category: spec
+title: Keep the compiled org profile under 1,500 tokens
+source: ADLC Base Kit compiler (control/basekit/compiler.py)
+requirement: |
+  The org profile compiled from a tenant's Base Kit is part of every prompt's cached prefix. It
+  must stay under 1,500 tokens. If a Base Kit would compile to more, reject the Base Kit version
+  with a message saying which sections are largest, instead of silently truncating it.
+  Compiling the same Base Kit twice must give byte-identical output.
+repo_map: [edge, identity, skill_registry, basekit, billing, orchestrator, skills_engine, runners,
+  context_store, gateway, autorouter, adapters, metering, observability, web-console, notifications]
+expect:
+  min_acceptance_criteria: 3
+  must_mention: [["1,500", "1500"], ["byte-identical", "byte identical", "identical"], reject]
+  components: [basekit]
+reference:
+  spec:
+    title: Bounded, deterministic org profile
+    summary: The compiled org profile must be under 1,500 tokens and byte-identical across compiles; oversize Base Kits are rejected with the largest sections named.
+    components: [basekit, skills_engine, web-console]
+    acceptance_criteria:
+      - {id: AC-1, given: "a Base Kit that compiles to 1,200 tokens", when: "it is saved", then: "the version is stored and its profile_hash is recorded"}
+      - {id: AC-2, given: "a Base Kit that compiles to 1,800 tokens", when: "it is saved", then: "saving is rejected and the error lists the three largest sections with their token counts"}
+      - {id: AC-3, given: "the same Base Kit YAML", when: "it is compiled twice", then: "both profiles are byte-identical and have the same profile_hash"}
+      - {id: AC-4, given: "a rejected Base Kit", when: "the tenant runs a step", then: "the previous accepted Base Kit version's profile is used"}

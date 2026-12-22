@@ -1,0 +1,98 @@
+id: code-18-extract-clock
+category: code
+kind: multi-file
+title: Move a duplicated timestamp helper into a shared module
+source: ADLC refactor (usage events and audit events each formatted their own UTC timestamps)
+instruction: |
+  `adlc_mini/usage.py` and `adlc_mini/audit.py` each define a private `_now_iso()`, and the two
+  copies disagree (one drops microseconds, one does not end in "Z"). Create
+  `adlc_mini/clock.py` with `now_iso(clock=None) -> str`, which formats an aware UTC datetime as
+  `YYYY-MM-DDTHH:MM:SS.ffffffZ` (always 6 fractional digits, always `Z`). `clock` is a
+  zero-argument callable returning an aware datetime; by default use
+  `datetime.now(timezone.utc)`. A datetime in another timezone is converted to UTC first; a
+  naive datetime raises ValueError.
+  Then remove `_now_iso` from both modules and use `now_iso` instead, keeping
+  `usage.make_event` and `audit.make_entry` working with the same signatures plus an optional
+  `clock=None` keyword argument they pass through.
+files:
+  adlc_mini/__init__.py: ""
+  adlc_mini/usage.py: |
+    from datetime import datetime, timezone
+
+
+    def _now_iso() -> str:
+        return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+    def make_event(tenant_id: str, tokens: int) -> dict:
+        return {"tenant_id": tenant_id, "tokens": tokens, "ts": _now_iso()}
+  adlc_mini/audit.py: |
+    from datetime import datetime, timezone
+
+
+    def _now_iso() -> str:
+        return datetime.now(timezone.utc).isoformat()
+
+
+    def make_entry(actor: str, action: str) -> dict:
+        return {"actor": actor, "action": action, "ts": _now_iso()}
+tests:
+  tests/test_clock.py: |
+    import re
+    from datetime import datetime, timedelta, timezone
+
+    import pytest
+
+    from adlc_mini import audit, clock, usage
+
+    FIXED = datetime(2026, 12, 22, 9, 30, 5, 120, tzinfo=timezone.utc)
+
+
+    def test_format():
+        assert clock.now_iso(lambda: FIXED) == "2026-12-22T09:30:05.000120Z"
+
+
+    def test_converts_to_utc():
+        ist = timezone(timedelta(hours=5, minutes=30))
+        t = datetime(2026, 12, 22, 15, 0, 5, 120, tzinfo=ist)
+        assert clock.now_iso(lambda: t) == "2026-12-22T09:30:05.000120Z"
+
+
+    def test_naive_rejected():
+        with pytest.raises(ValueError):
+            clock.now_iso(lambda: datetime(2026, 1, 1))
+
+
+    def test_default_clock():
+        assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z", clock.now_iso())
+
+
+    def test_callers_use_shared_helper():
+        assert not hasattr(usage, "_now_iso") and not hasattr(audit, "_now_iso")
+        assert usage.make_event("t", 5, clock=lambda: FIXED)["ts"] == "2026-12-22T09:30:05.000120Z"
+        assert audit.make_entry("u", "login", clock=lambda: FIXED) == {
+            "actor": "u", "action": "login", "ts": "2026-12-22T09:30:05.000120Z"}
+        assert usage.make_event("t", 5)["ts"].endswith("Z")
+reference:
+  files:
+    adlc_mini/clock.py: |
+      from datetime import datetime, timezone
+
+
+      def now_iso(clock=None) -> str:
+          t = clock() if clock else datetime.now(timezone.utc)
+          if t.tzinfo is None or t.utcoffset() is None:
+              raise ValueError("naive datetime; pass an aware one")
+          return t.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    adlc_mini/usage.py: |
+      from adlc_mini.clock import now_iso
+
+
+      def make_event(tenant_id: str, tokens: int, clock=None) -> dict:
+          return {"tenant_id": tenant_id, "tokens": tokens, "ts": now_iso(clock)}
+    adlc_mini/audit.py: |
+      from adlc_mini.clock import now_iso
+
+
+      def make_entry(actor: str, action: str, clock=None) -> dict:
+          return {"actor": actor, "action": action, "ts": now_iso(clock)}

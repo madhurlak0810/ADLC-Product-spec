@@ -1,0 +1,28 @@
+id: spec-02-byo-endpoint
+category: spec
+title: Register a bring-your-own model endpoint
+source: ADLC BYO endpoints (model/adapters, Vault key injection, tenant-scoped ModelEndpoint rows)
+requirement: |
+  Enterprise tenants want to use their own Azure OpenAI deployment. An admin enters the base URL,
+  model name, tier and API key in the admin console. The key is stored in Vault, never in
+  Postgres or logs. The endpoint is usable only by that tenant, and only after a test call
+  succeeds. Admins can disable it later.
+repo_map: [edge, identity, skill_registry, basekit, billing, orchestrator, skills_engine, runners,
+  context_store, gateway, autorouter, adapters, metering, observability, web-console, notifications]
+expect:
+  min_acceptance_criteria: 4
+  must_mention: ["vault", "test call", "disable"]
+  components: [adapters, autorouter, web-console]
+reference:
+  spec:
+    title: Bring-your-own model endpoint registration
+    summary: Tenant admins register an OpenAI-compatible endpoint; its key lives in Vault, it is tenant-scoped, and it becomes routable only after a successful test call.
+    components: [web-console, adapters, autorouter, identity, gateway]
+    acceptance_criteria:
+      - {id: AC-1, given: "an admin of tenant A submits base URL, model, tier and API key", when: "the form is saved", then: "the key is written to Vault under tenants/A/ and the model_endpoint row stores only the Vault path"}
+      - {id: AC-2, given: "a newly saved endpoint", when: "the test call returns HTTP 200", then: "the endpoint status becomes active and the autorouter may select it for tenant A"}
+      - {id: AC-3, given: "a newly saved endpoint", when: "the test call fails", then: "the endpoint stays inactive and the console shows the HTTP status returned"}
+      - {id: AC-4, given: "an active BYO endpoint owned by tenant A", when: "tenant B's step is routed", then: "the endpoint is not among tenant B's candidates"}
+      - {id: AC-5, given: "an active BYO endpoint", when: "an admin clicks disable", then: "no new calls are routed to it and the gateway logs contain no part of the key"}
+    out_of_scope: ["non-OpenAI-compatible APIs"]
+    open_questions: ["Do we rotate keys from the console or only from Vault?"]

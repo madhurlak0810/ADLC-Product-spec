@@ -1,0 +1,24 @@
+id: spec-07-eu-residency
+category: spec
+title: EU data residency for model calls
+source: ADLC autorouter policy filter (TenantModelPolicy.data_residency, ModelEndpoint.region)
+requirement: |
+  Tenants on the EU plan require that prompts and code never leave EU regions. Route their calls
+  only to endpoints in an EU region, including on escalation and fallback. If no EU endpoint can
+  serve the step, fail the step with a clear error rather than routing elsewhere.
+repo_map: [edge, identity, skill_registry, basekit, billing, orchestrator, skills_engine, runners,
+  context_store, gateway, autorouter, adapters, metering, observability, web-console, notifications]
+expect:
+  min_acceptance_criteria: 3
+  must_mention: ["eu", "escalat", ["no eu endpoint", "no eu-region endpoint", "noRouteError", "no endpoint"]]
+  components: [autorouter]
+reference:
+  spec:
+    title: EU-only routing for EU-resident tenants
+    summary: Tenants with EU residency are routed only to EU-region endpoints, on first try, escalation and fallback alike; with no EU endpoint the step fails.
+    components: [autorouter, gateway, basekit]
+    acceptance_criteria:
+      - {id: AC-1, given: "a tenant with data_residency eu and endpoints in us and eu", when: "a step is routed", then: "the chosen endpoint's region is eu"}
+      - {id: AC-2, given: "an EU tenant whose step escalates from medium to large", when: "the escalated call is routed", then: "the large endpoint chosen is in an eu region"}
+      - {id: AC-3, given: "an EU tenant and the only EU medium endpoint has an open circuit breaker", when: "a step is routed", then: "the fallback endpoint chosen is in an eu region or NoRouteError is raised"}
+      - {id: AC-4, given: "an EU tenant and no eu endpoint at or above the skill's min tier", when: "a step is routed", then: "the step fails with error 'no eu endpoint available' and no call is sent"}

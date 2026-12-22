@@ -1,0 +1,27 @@
+id: review-10-float-cents
+category: review
+title: Stripe push truncates float amounts to cents
+source: src/adlc/control/billing/stripe_sync.py (nightly push)
+context: |
+  Sends overage in cents to Stripe instead of credits. USD_PER_CREDIT is 0.01.
+before:
+  adlc/billing/stripe_sync.py: |
+    def usage_record(tenant, credits):
+        return {"customer": tenant.stripe_customer_id, "quantity": credits}
+after:
+  adlc/billing/stripe_sync.py: |
+    USD_PER_CREDIT = 0.01
+
+
+    def usage_record(tenant, credits):
+        cents = int(credits * USD_PER_CREDIT * 100)
+        return {"customer": tenant.stripe_customer_id, "amount_cents": cents}
+bugs:
+  - id: B1
+    file: adlc/billing/stripe_sync.py
+    anchor: "cents = int(credits * USD_PER_CREDIT * 100)"
+    keywords: [float, round, truncat, precision, decimal, under]
+max_findings: 2
+reference:
+  findings:
+    - {file: adlc/billing/stripe_sync.py, line: 5, severity: bug, summary: "int() truncates a float product (e.g. 29 credits gives 28.999... cents -> 28), under-billing; use Decimal and explicit rounding."}

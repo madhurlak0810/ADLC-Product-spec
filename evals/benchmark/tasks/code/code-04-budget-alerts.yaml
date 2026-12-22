@@ -1,0 +1,66 @@
+id: code-04-budget-alerts
+category: code
+kind: single-file
+title: Which budget alerts did this usage increment cross?
+source: src/adlc/edge/budget.py (80% / 100% alerts)
+instruction: |
+  Add `crossed_alerts(prev_used: float, new_used: float, pool: float) -> list[str]` to
+  adlc_mini/budget.py. It returns the alert labels from `ALERT_THRESHOLDS` that this increment
+  crossed, lowest first, e.g. `["80%", "100%"]` for a jump from 70% to 120%.
+  A threshold t is crossed when `prev_used < t * pool <= new_used`. Return [] when `pool <= 0`
+  or when `new_used <= prev_used`. Labels are the threshold as a whole percentage plus "%".
+files:
+  adlc_mini/__init__.py: ""
+  adlc_mini/budget.py: |
+    """Budget alerts for the tenant credit pool."""
+
+    ALERT_THRESHOLDS = (0.8, 1.0)
+
+
+    def used_fraction(used: float, pool: float) -> float:
+        return used / pool if pool > 0 else 1.0
+tests:
+  tests/test_budget.py: |
+    from adlc_mini.budget import crossed_alerts
+
+
+    def test_cross_80():
+        assert crossed_alerts(790, 810, 1000) == ["80%"]
+
+
+    def test_exact_threshold_counts():
+        assert crossed_alerts(799.5, 800, 1000) == ["80%"]
+        assert crossed_alerts(800, 900, 1000) == []
+
+
+    def test_both_lowest_first():
+        assert crossed_alerts(700, 1200, 1000) == ["80%", "100%"]
+
+
+    def test_already_past():
+        assert crossed_alerts(1000, 1100, 1000) == []
+
+
+    def test_degenerate():
+        assert crossed_alerts(0, 10, 0) == []
+        assert crossed_alerts(900, 850, 1000) == []
+reference:
+  files:
+    adlc_mini/budget.py: |
+      """Budget alerts for the tenant credit pool."""
+
+      ALERT_THRESHOLDS = (0.8, 1.0)
+
+
+      def used_fraction(used: float, pool: float) -> float:
+          return used / pool if pool > 0 else 1.0
+
+
+      def crossed_alerts(prev_used: float, new_used: float, pool: float) -> list[str]:
+          if pool <= 0 or new_used <= prev_used:
+              return []
+          return [
+              f"{round(t * 100)}%"
+              for t in sorted(ALERT_THRESHOLDS)
+              if prev_used < t * pool <= new_used
+          ]

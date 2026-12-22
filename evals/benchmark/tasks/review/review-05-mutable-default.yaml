@@ -1,0 +1,39 @@
+id: review-05-mutable-default
+category: review
+title: Mutable default argument shares gates across Base Kits
+source: src/adlc/control/basekit/compiler.py (gate list assembly)
+context: |
+  Adds a helper that appends the platform's mandatory gates to a tenant's gate list while
+  compiling a Base Kit. It is called once per tenant compile in a long-running service.
+before:
+  adlc/basekit/gates.py: |
+    MANDATORY = ("schema_valid",)
+
+
+    def compile_gates(kit):
+        return [*MANDATORY, *kit.get("gates", [])]
+after:
+  adlc/basekit/gates.py: |
+    MANDATORY = ("schema_valid",)
+
+
+    def with_mandatory(gates=[]):
+        for g in MANDATORY:
+            if g not in gates:
+                gates.insert(0, g)
+        return gates
+
+
+    def compile_gates(kit):
+        if "gates" in kit:
+            return with_mandatory(list(kit["gates"]))
+        return with_mandatory()
+bugs:
+  - id: B1
+    file: adlc/basekit/gates.py
+    anchor: "def with_mandatory(gates=[]):"
+    keywords: [mutable, default, shared, same list]
+max_findings: 2
+reference:
+  findings:
+    - {file: adlc/basekit/gates.py, line: 4, severity: bug, summary: "Mutable default argument: the same list object is returned and shared across calls, so every kit without gates gets one shared list that callers can mutate."}

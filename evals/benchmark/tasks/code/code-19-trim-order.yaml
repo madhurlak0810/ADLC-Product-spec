@@ -1,0 +1,169 @@
+id: code-19-trim-order
+category: code
+kind: multi-file
+title: Trim knowledge before the repo map, and cut the map to what is left
+source: src/adlc/execution/skills_engine/context.py (fixed context order and trimming)
+instruction: |
+  `assemble` in adlc_mini/context.py drops the whole repo map as soon as the budget is tight,
+  even when most of it would fit. Fix the trimming:
+  1. Fixed sections (prefix, skill, step input) are never trimmed; if they alone exceed the
+     budget, raise `BudgetExceededError` (already defined).
+  2. Knowledge docs are added highest score first; a doc that does not fit is skipped (its id
+     goes in `dropped`) and later, smaller docs may still be added.
+  3. The repo map then gets whatever budget remains, cut with a new helper
+     `truncate_to_tokens(text, max_tokens)` that you add to adlc_mini/budget.py. It returns
+     text unchanged if it fits, "" if `max_tokens <= 0`, and otherwise the longest prefix of
+     whole lines whose `count_tokens` is at most `max_tokens`.
+  The result's `sections` dict keeps the keys prefix, skill, knowledge, repo_map, input in that
+  order, and the total of `count_tokens` over its values must not exceed the budget.
+files:
+  adlc_mini/__init__.py: ""
+  adlc_mini/budget.py: |
+    def count_tokens(text: str) -> int:
+        return (len(text) + 3) // 4
+  adlc_mini/context.py: |
+    from dataclasses import dataclass, field
+
+    from adlc_mini.budget import count_tokens
+
+
+    class BudgetExceededError(ValueError):
+        pass
+
+
+    @dataclass
+    class Doc:
+        id: str
+        text: str
+        score: float
+
+
+    @dataclass
+    class Context:
+        sections: dict[str, str]
+        dropped: list[str] = field(default_factory=list)
+
+
+    def assemble(prefix: str, skill: str, docs: list[Doc], repo_map: str, step_input: str,
+                 budget: int) -> Context:
+        fixed = count_tokens(prefix) + count_tokens(skill) + count_tokens(step_input)
+        if fixed > budget:
+            raise BudgetExceededError(f"fixed sections need {fixed} tokens")
+        room = budget - fixed
+        if count_tokens(repo_map) > room:
+            repo_map = ""
+        room -= count_tokens(repo_map)
+        kept, dropped = [], []
+        for d in sorted(docs, key=lambda d: -d.score):
+            if count_tokens(d.text) <= room:
+                kept.append(d.text)
+                room -= count_tokens(d.text)
+            else:
+                dropped.append(d.id)
+                break
+        return Context(
+            {"prefix": prefix, "skill": skill, "knowledge": "\n".join(kept),
+             "repo_map": repo_map, "input": step_input},
+            dropped,
+        )
+tests:
+  tests/test_context.py: |
+    import pytest
+
+    from adlc_mini.budget import count_tokens, truncate_to_tokens
+    from adlc_mini.context import BudgetExceededError, Doc, assemble
+
+    MAP = "\n".join(f"src/file_{i:02d}.py: def f{i}()" for i in range(40))
+
+
+    def total(ctx):
+        return sum(count_tokens(v) for v in ctx.sections.values())
+
+
+    def test_truncate_helper():
+        assert truncate_to_tokens("abc", 5) == "abc"
+        assert truncate_to_tokens("abc", 0) == ""
+        out = truncate_to_tokens("aaaa\nbbbb\ncccc", 3)
+        assert out == "aaaa\nbbbb" and count_tokens(out) <= 3
+
+
+    def test_knowledge_first_then_partial_map():
+        docs = [Doc("d1", "x" * 400, 0.9), Doc("d2", "y" * 4000, 0.8), Doc("d3", "z" * 40, 0.1)]
+        ctx = assemble("P" * 40, "S" * 40, docs, MAP, "I" * 40, budget=300)
+        assert ctx.dropped == ["d2"]
+        assert "x" * 400 in ctx.sections["knowledge"] and "z" * 40 in ctx.sections["knowledge"]
+        assert ctx.sections["repo_map"] and MAP.startswith(ctx.sections["repo_map"])
+        assert ctx.sections["repo_map"] != MAP
+        assert total(ctx) <= 300
+        assert list(ctx.sections) == ["prefix", "skill", "knowledge", "repo_map", "input"]
+
+
+    def test_fixed_never_trimmed():
+        ctx = assemble("P" * 40, "S" * 40, [], MAP, "I" * 40, budget=31)
+        assert ctx.sections["prefix"] == "P" * 40 and ctx.sections["input"] == "I" * 40
+        assert ctx.sections["repo_map"] == ""
+        with pytest.raises(BudgetExceededError):
+            assemble("P" * 40, "S" * 40, [], MAP, "I" * 40, budget=29)
+reference:
+  files:
+    adlc_mini/budget.py: |
+      def count_tokens(text: str) -> int:
+          return (len(text) + 3) // 4
+
+
+      def truncate_to_tokens(text: str, max_tokens: int) -> str:
+          if max_tokens <= 0:
+              return ""
+          if count_tokens(text) <= max_tokens:
+              return text
+          kept: list[str] = []
+          for line in text.split("\n"):
+              cand = "\n".join([*kept, line])
+              if count_tokens(cand) > max_tokens:
+                  break
+              kept.append(line)
+          return "\n".join(kept)
+    adlc_mini/context.py: |
+      from dataclasses import dataclass, field
+
+      from adlc_mini.budget import count_tokens, truncate_to_tokens
+
+
+      class BudgetExceededError(ValueError):
+          pass
+
+
+      @dataclass
+      class Doc:
+          id: str
+          text: str
+          score: float
+
+
+      @dataclass
+      class Context:
+          sections: dict[str, str]
+          dropped: list[str] = field(default_factory=list)
+
+
+      def assemble(prefix: str, skill: str, docs: list[Doc], repo_map: str, step_input: str,
+                   budget: int) -> Context:
+          fixed = count_tokens(prefix) + count_tokens(skill) + count_tokens(step_input)
+          if fixed > budget:
+              raise BudgetExceededError(f"fixed sections need {fixed} tokens")
+          room = budget - fixed
+          kept: list[str] = []
+          dropped: list[str] = []
+          for d in sorted(docs, key=lambda d: -d.score):
+              candidate = "\n".join([*kept, d.text])
+              if count_tokens(candidate) <= room:
+                  kept.append(d.text)
+              else:
+                  dropped.append(d.id)
+          knowledge = "\n".join(kept)
+          room -= count_tokens(knowledge)
+          return Context(
+              {"prefix": prefix, "skill": skill, "knowledge": knowledge,
+               "repo_map": truncate_to_tokens(repo_map, room), "input": step_input},
+              dropped,
+          )

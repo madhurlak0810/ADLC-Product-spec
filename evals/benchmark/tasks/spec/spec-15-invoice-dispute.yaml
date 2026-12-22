@@ -1,0 +1,27 @@
+id: spec-15-invoice-dispute
+category: spec
+title: Shipper invoice disputes (customer domain)
+source: Freight brokerage design partner; finance requirement customers run through adlc-spec
+requirement: |
+  Shippers can dispute a line on an invoice from the shipper portal within 30 days of the invoice
+  date, with a reason and optional attachment. A disputed invoice is held from collections until
+  resolved. Our billing team can accept (issue a credit note) or reject (with a reason).
+repo_map: [tms-api, load-board, carrier-portal, shipper-portal, notifications, documents,
+  rating-engine, invoicing, compliance, integrations-edi]
+expect:
+  min_acceptance_criteria: 4
+  must_mention: [["30 days", "30-day", "30 day"], ["credit note", "credit memo"], collection]
+  components: [shipper-portal, invoicing]
+  open_questions_required: true
+reference:
+  spec:
+    title: Invoice line disputes
+    summary: Shippers dispute invoice lines within 30 days with a reason; disputed invoices are held from collections; billing accepts with a credit note or rejects with a reason.
+    components: [shipper-portal, invoicing, documents, notifications]
+    acceptance_criteria:
+      - {id: AC-1, given: "an invoice dated 2026-05-01", when: "the shipper disputes line 2 on 2026-05-20 with a reason", then: "a dispute is created with status open and the invoice is flagged on_hold"}
+      - {id: AC-2, given: "an invoice dated 2026-05-01", when: "the shipper tries to dispute on 2026-06-05", then: "the portal rejects it with 'dispute window closed (30 days)'"}
+      - {id: AC-3, given: "an invoice with an open dispute", when: "the collections job runs", then: "no dunning email is sent for that invoice"}
+      - {id: AC-4, given: "an open dispute", when: "billing accepts it", then: "a credit note for the disputed line amount is issued and the hold is released"}
+      - {id: AC-5, given: "an open dispute", when: "billing rejects it with a reason", then: "the shipper sees the reason and the hold is released"}
+    open_questions: ["Can a shipper dispute the same line twice?"]

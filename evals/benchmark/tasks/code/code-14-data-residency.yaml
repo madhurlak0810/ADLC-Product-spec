@@ -1,0 +1,122 @@
+id: code-14-data-residency
+category: code
+kind: multi-file
+title: Route EU-resident tenants only to EU endpoints
+source: src/adlc/model/autorouter/router.py (TenantModelPolicy.data_residency) and tiers.py (region)
+instruction: |
+  Add data residency to routing:
+  - `Endpoint` (adlc_mini/endpoints.py) gets a `region: str = "us"` field, last in the class;
+  - `Policy` (adlc_mini/policy.py) gets `data_residency: str = "any"`;
+  - in `route` (adlc_mini/router.py), when `policy.data_residency` is not "any", only endpoints
+    whose `region` equals it are candidates. Regions compare case-insensitively ("EU" == "eu").
+  If residency leaves no candidates, raise `NoRouteError` with a message containing the
+  residency value, e.g. "no endpoint in region eu".
+files:
+  adlc_mini/__init__.py: ""
+  adlc_mini/errors.py: |
+    class NoRouteError(RuntimeError):
+        pass
+  adlc_mini/endpoints.py: |
+    from dataclasses import dataclass
+
+
+    @dataclass
+    class Endpoint:
+        id: str
+        tier: int
+        price: float
+  adlc_mini/policy.py: |
+    from dataclasses import dataclass, field
+
+
+    @dataclass
+    class Policy:
+        allowed_ids: list[str] = field(default_factory=list)  # empty means all
+  adlc_mini/router.py: |
+    from adlc_mini.endpoints import Endpoint
+    from adlc_mini.errors import NoRouteError
+    from adlc_mini.policy import Policy
+
+
+    def route(endpoints: list[Endpoint], policy: Policy, min_tier: int) -> Endpoint:
+        cands = [
+            e for e in endpoints
+            if e.tier >= min_tier and (not policy.allowed_ids or e.id in policy.allowed_ids)
+        ]
+        if not cands:
+            raise NoRouteError("no endpoint allowed by policy")
+        return min(cands, key=lambda e: e.price)
+tests:
+  tests/test_residency.py: |
+    import pytest
+
+    from adlc_mini.endpoints import Endpoint
+    from adlc_mini.errors import NoRouteError
+    from adlc_mini.policy import Policy
+    from adlc_mini.router import route
+
+    EPS = [
+        Endpoint("us-cheap", 1, 0.1),
+        Endpoint("eu-medium", 1, 0.3, region="eu"),
+        Endpoint("eu-large", 2, 0.9, region="EU"),
+    ]
+
+
+    def test_default_region_and_any():
+        assert Endpoint("x", 0, 1.0).region == "us"
+        assert route(EPS, Policy(), 1).id == "us-cheap"
+
+
+    def test_eu_only():
+        assert route(EPS, Policy(data_residency="eu"), 1).id == "eu-medium"
+        assert route(EPS, Policy(data_residency="EU"), 2).id == "eu-large"
+
+
+    def test_combined_with_allowed_ids():
+        p = Policy(allowed_ids=["us-cheap", "eu-large"], data_residency="eu")
+        assert route(EPS, p, 1).id == "eu-large"
+
+
+    def test_no_region_match():
+        with pytest.raises(NoRouteError) as e:
+            route(EPS, Policy(data_residency="ap"), 0)
+        assert "ap" in str(e.value)
+reference:
+  files:
+    adlc_mini/endpoints.py: |
+      from dataclasses import dataclass
+
+
+      @dataclass
+      class Endpoint:
+          id: str
+          tier: int
+          price: float
+          region: str = "us"
+    adlc_mini/policy.py: |
+      from dataclasses import dataclass, field
+
+
+      @dataclass
+      class Policy:
+          allowed_ids: list[str] = field(default_factory=list)  # empty means all
+          data_residency: str = "any"
+    adlc_mini/router.py: |
+      from adlc_mini.endpoints import Endpoint
+      from adlc_mini.errors import NoRouteError
+      from adlc_mini.policy import Policy
+
+
+      def route(endpoints: list[Endpoint], policy: Policy, min_tier: int) -> Endpoint:
+          cands = [
+              e for e in endpoints
+              if e.tier >= min_tier and (not policy.allowed_ids or e.id in policy.allowed_ids)
+          ]
+          if not cands:
+              raise NoRouteError("no endpoint allowed by policy")
+          residency = policy.data_residency.lower()
+          if residency != "any":
+              cands = [e for e in cands if e.region.lower() == residency]
+              if not cands:
+                  raise NoRouteError(f"no endpoint in region {residency}")
+          return min(cands, key=lambda e: e.price)

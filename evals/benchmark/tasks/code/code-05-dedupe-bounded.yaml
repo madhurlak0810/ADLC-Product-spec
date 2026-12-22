@@ -1,0 +1,96 @@
+id: code-05-dedupe-bounded
+category: code
+kind: single-file
+title: Bound the consumer's in-memory dedupe set
+source: src/adlc/metering/pipeline.py (InMemoryUsageStore.seen grows without limit)
+instruction: |
+  The usage consumer remembers every idempotency key it has seen, so memory grows forever.
+  Implement `BoundedSeen` in adlc_mini/dedupe.py:
+  - `BoundedSeen(capacity: int)`; `capacity < 1` raises ValueError;
+  - `add(key: str) -> bool` returns True if the key was not remembered (and remembers it),
+    False if it was;
+  - when a new key would exceed `capacity`, forget the least recently used key, where both
+    `add` of a new key and `add` of a remembered key count as a use;
+  - `len(seen)` is the number of remembered keys and `key in seen` tests membership without
+    counting as a use.
+files:
+  adlc_mini/__init__.py: ""
+  adlc_mini/dedupe.py: |
+    """Dedupe for the usage consumer."""
+
+
+    class BoundedSeen:
+        def __init__(self, capacity: int):
+            raise NotImplementedError
+tests:
+  tests/test_dedupe.py: |
+    import pytest
+
+    from adlc_mini.dedupe import BoundedSeen
+
+
+    def test_basic():
+        s = BoundedSeen(3)
+        assert s.add("a") is True
+        assert s.add("a") is False
+        assert len(s) == 1 and "a" in s
+
+
+    def test_evicts_lru():
+        s = BoundedSeen(2)
+        s.add("a")
+        s.add("b")
+        s.add("a")  # a is now most recent
+        s.add("c")  # evicts b
+        assert "a" in s and "c" in s and "b" not in s
+        assert len(s) == 2
+
+
+    def test_contains_is_not_a_use():
+        s = BoundedSeen(2)
+        s.add("a")
+        s.add("b")
+        assert "a" in s
+        s.add("c")  # a is still least recent
+        assert "a" not in s and "b" in s
+
+
+    def test_forgotten_key_is_new_again():
+        s = BoundedSeen(1)
+        s.add("a")
+        s.add("b")
+        assert s.add("a") is True
+
+
+    def test_capacity():
+        with pytest.raises(ValueError):
+            BoundedSeen(0)
+reference:
+  files:
+    adlc_mini/dedupe.py: |
+      """Dedupe for the usage consumer."""
+
+      from collections import OrderedDict
+
+
+      class BoundedSeen:
+          def __init__(self, capacity: int):
+              if capacity < 1:
+                  raise ValueError("capacity must be at least 1")
+              self.capacity = capacity
+              self._keys: OrderedDict[str, None] = OrderedDict()
+
+          def add(self, key: str) -> bool:
+              if key in self._keys:
+                  self._keys.move_to_end(key)
+                  return False
+              self._keys[key] = None
+              if len(self._keys) > self.capacity:
+                  self._keys.popitem(last=False)
+              return True
+
+          def __contains__(self, key: object) -> bool:
+              return key in self._keys
+
+          def __len__(self) -> int:
+              return len(self._keys)

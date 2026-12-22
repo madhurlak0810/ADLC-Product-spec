@@ -1,0 +1,24 @@
+id: review-13-clean-semver
+category: review
+title: Numeric semver comparison for "follow latest" (correct change)
+source: src/adlc/control/skill_registry/registry.py (_semver)
+context: |
+  Fixes "follow latest" picking 1.9.0 over 1.10.0 by comparing versions numerically.
+  Published skill versions are always plain MAJOR.MINOR.PATCH (validated at publish time).
+before:
+  adlc/skill_registry/versions.py: |
+    def latest(versions):
+        return max(versions) if versions else None
+after:
+  adlc/skill_registry/versions.py: |
+    def _semver(v):
+        major, minor, patch = v.split(".")
+        return int(major), int(minor), int(patch)
+
+
+    def latest(versions):
+        return max(versions, key=_semver) if versions else None
+bugs: []
+max_findings: 0
+reference:
+  findings: []

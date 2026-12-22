@@ -1,0 +1,36 @@
+id: review-11-swallowed-error
+category: review
+title: Retry helper swallows the final error and returns None
+source: src/adlc/control/billing/stripe_sync.py (retry around the Stripe push)
+context: |
+  Wraps the Stripe push in a retry helper so transient errors do not fail the nightly job.
+  The job marks a tenant as pushed when `push_with_retry` returns without raising.
+before:
+  adlc/billing/push.py: |
+    def push_tenant(stripe, record):
+        return stripe.create_usage_record(**record)
+after:
+  adlc/billing/push.py: |
+    import time
+
+
+    def push_tenant(stripe, record):
+        return stripe.create_usage_record(**record)
+
+
+    def push_with_retry(stripe, record, attempts=5, delay=2.0):
+        for i in range(attempts):
+            try:
+                return push_tenant(stripe, record)
+            except Exception:
+                time.sleep(delay * 2**i)
+        return None
+bugs:
+  - id: B1
+    file: adlc/billing/push.py
+    anchor: "return None"
+    keywords: [swallow, none, raise, lost, silent, success, re-raise, reraise]
+max_findings: 3
+reference:
+  findings:
+    - {file: adlc/billing/push.py, line: 14, severity: bug, summary: "After the last attempt the exception is swallowed and None is returned, so the job treats a failed push as success and the usage is silently lost; re-raise the last error."}

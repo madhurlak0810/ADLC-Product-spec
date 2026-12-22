@@ -1,0 +1,114 @@
+# P0-02 benchmark configuration. `make benchmark` reads this file.
+#
+# The decision rules (quality_bar, cost_bar) are fixed HERE, BEFORE the first run, and copied
+# into docs/decisions/0001-base-model.md. Do not change them after seeing results; if they must
+# change, record why in the decision record and re-run.
+#
+# ${VAR} in any string is read from the environment, so endpoints can differ per machine.
+
+expected_task_counts: {spec: 15, code: 20, review: 15}
+
+samples: 3          # runs per task per model; 3 x 50 = 150 graded runs per model
+max_repairs: 2      # same as the skills engine: two repair attempts, then escalate
+
+# Medium must be within this margin of the frontier reference (pass rate after repairs).
+# With 150 runs per model the 95% CI on a pass rate is about +-8 points, so a 10-point bar is
+# the tightest one the eval set can resolve. Tighten it only with more tasks or samples.
+quality_bar:
+  max_gap_overall: 0.10        # Medium >= frontier - 10 points, overall
+  max_gap_per_category: 0.15   # and no category (spec, code, review) more than 15 points below
+
+# Self-hosting must be clearly cheaper than sending the same work to the frontier reference,
+# otherwise BYO/frontier-first is the better plan (see the decision record's stop rule).
+cost_bar:
+  max_cost_vs_frontier: 0.25   # Medium $/1M tokens at reference_utilisation <= 25% of frontier
+  max_usd_per_1m_total: null   # optional absolute ceiling, USD per 1M tokens
+
+embedding_recall_tolerance: 0.02  # within 2 points of the best recall@5, the smaller vector wins
+
+cost:
+  utilisation: [0.3, 0.6, 0.9]
+  reference_utilisation: 0.6
+  # On-demand USD per GPU-hour. Replace with the quote for the cloud and region we will use.
+  gpu_hour_usd:
+    H100-80GB-SXM: 3.00
+
+throughput:
+  concurrency: [1, 4, 8, 16, 32, 64]
+  requests_per_stream: 4   # requests per level = max(concurrency * this, min_requests)
+  min_requests: 16
+  output_tokens: 512       # fixed output length (ignore_eos) so engines do the same work
+  slo:
+    ttft_p95_s: 3.0        # interactive steps must start answering within 3 s at p95
+    min_decode_tps: 20     # and stream at 20+ tokens/s per request
+
+# Quality candidates. Tiers follow src/adlc/model/tiers.py. Self-hosted models point at the
+# engine endpoint that run_all.sh starts with serve.sh (one model at a time on the GPU).
+models:
+  - name: qwen2.5-coder-7b
+    tier: small
+    model: Qwen/Qwen2.5-Coder-7B-Instruct
+    hf_id: Qwen/Qwen2.5-Coder-7B-Instruct
+    base_url: ${BENCH_ENGINE_URL}
+    concurrency: 16
+
+  - name: devstral-small-24b
+    tier: medium
+    model: mistralai/Devstral-Small-2507
+    hf_id: mistralai/Devstral-Small-2507
+    base_url: ${BENCH_ENGINE_URL}
+    concurrency: 16
+
+  - name: qwen3-coder-30b-a3b
+    tier: medium
+    model: Qwen/Qwen3-Coder-30B-A3B-Instruct
+    hf_id: Qwen/Qwen3-Coder-30B-A3B-Instruct
+    base_url: ${BENCH_ENGINE_URL}
+    concurrency: 16
+
+  - name: gpt-oss-120b
+    tier: large
+    model: openai/gpt-oss-120b
+    hf_id: openai/gpt-oss-120b
+    base_url: ${BENCH_ENGINE_URL}
+    concurrency: 16
+    max_tokens: {spec: 6000, code: 12000, review: 4000}  # reasoning model: room to think
+
+  # Quality reference. Called through the official Anthropic SDK (provider: anthropic).
+  - name: claude-opus-5-5
+    tier: frontier
+    provider: anthropic
+    model: claude-opus-5-5
+    api_key_env: ANTHROPIC_API_KEY
+    concurrency: 8
+    extra: {effort: high}
+    max_tokens: {spec: 16000, code: 32000, review: 16000}  # thinking counts against max_tokens
+    price_in: 4.00          # USD per 1M tokens, Anthropic list price
+    price_out: 20.00
+    price_cached_in: 0.20
+
+# Throughput and prefix-cache runs: every self-hosted candidate on BOTH engines, on the same
+# GPU type. run_all.sh starts one engine + model at a time on this endpoint (serve.sh).
+serving:
+  engines: [vllm, sglang]
+  gpu: H100-80GB-SXM
+  base_url: ${BENCH_ENGINE_URL}          # e.g. http://localhost:8000/v1
+  metrics_url: ${BENCH_ENGINE_METRICS}   # e.g. http://localhost:8000/metrics
+
+# Embedding candidates, served by an OpenAI-compatible /embeddings endpoint
+# (vLLM with --task embed, or text-embeddings-inference).
+embeddings:
+  - name: qwen3-embedding-0.6b
+    model: Qwen/Qwen3-Embedding-0.6B
+    hf_id: Qwen/Qwen3-Embedding-0.6B
+    base_url: ${BENCH_EMBED_URL}   # serve.sh embed, e.g. http://localhost:8001/v1
+    query_prefix: "Instruct: Given a question about a codebase, find the source file that answers it\nQuery: "
+  - name: bge-m3
+    model: BAAI/bge-m3
+    hf_id: BAAI/bge-m3
+    base_url: ${BENCH_EMBED_URL}   # serve.sh embed, e.g. http://localhost:8001/v1
+  - name: nomic-embed-code
+    model: nomic-ai/nomic-embed-code
+    hf_id: nomic-ai/nomic-embed-code
+    base_url: ${BENCH_EMBED_URL}   # serve.sh embed, e.g. http://localhost:8001/v1
+    query_prefix: "Represent this query for searching relevant code: "

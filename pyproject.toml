@@ -22,6 +22,8 @@ orchestrator = ["temporalio>=1.5"]
 gateway = ["litellm>=1.40"]
 metering = ["confluent-kafka>=2.3", "clickhouse-connect>=0.7"]
 billing = ["stripe>=9.0"]
+# P0-02 benchmark (evals/benchmark): the frontier reference is called through the Anthropic SDK.
+bench = ["anthropic>=2"]
 dev = [
   "pytest>=8",
   "pytest-asyncio>=0.24",
@@ -45,7 +47,7 @@ build-backend = "hatchling.build"
 packages = ["src/adlc"]
 
 [tool.pytest.ini_options]
-pythonpath = ["src"]
+pythonpath = ["src", "evals/benchmark"]
 testpaths = ["tests"]
 asyncio_default_fixture_loop_scope = "function"
 markers = ["db: needs Postgres (ADLC_TEST_ADMIN_URL or Docker); see tests/conftest.py"]
@@ -56,7 +58,7 @@ target-version = "py312"
 
 [tool.mypy]
 python_version = "3.12"
-mypy_path = "src"
+mypy_path = ["src", "evals/benchmark"]
 # Start non-strict; tighten module by module as the code settles.
 warn_unused_ignores = true
 warn_redundant_casts = true
@@ -64,5 +66,6 @@ check_untyped_defs = false
 
 [[tool.mypy.overrides]]
 # Optional extras that the CI install (.[dev,orchestrator]) does not pull in.
-module = ["confluent_kafka.*", "clickhouse_connect.*", "stripe.*", "litellm.*", "testcontainers.*"]
+module = ["confluent_kafka.*", "clickhouse_connect.*", "stripe.*", "litellm.*", "testcontainers.*",
+  "anthropic.*"]
 ignore_missing_imports = true

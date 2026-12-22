@@ -1,0 +1,39 @@
+id: review-08-missing-await
+category: review
+title: Usage event emitted without await
+source: src/adlc/model/gateway/service.py (usage events per model call)
+context: |
+  Moves the gateway to the new async event sink. `AsyncEventSink.emit` is `async def`.
+before:
+  adlc/model/gateway.py: |
+    class ModelGateway:
+        def __init__(self, adapter, sink, signer):
+            self.adapter, self.sink, self.signer = adapter, sink, signer
+
+        async def call(self, ctx, endpoint, req):
+            resp = await self.adapter.complete(endpoint, req)
+            self.sink.emit(self.signer.sign(ctx.usage_event(endpoint, resp)))
+            return resp
+after:
+  adlc/model/gateway.py: |
+    from adlc.common.events import AsyncEventSink
+
+
+    class ModelGateway:
+        def __init__(self, adapter, sink: AsyncEventSink, signer):
+            self.adapter, self.sink, self.signer = adapter, sink, signer
+
+        async def call(self, ctx, endpoint, req):
+            resp = await self.adapter.complete(endpoint, req)
+            event = self.signer.sign(ctx.usage_event(endpoint, resp))
+            self.sink.emit(event)
+            return resp
+bugs:
+  - id: B1
+    file: adlc/model/gateway.py
+    anchor: "self.sink.emit(event)"
+    keywords: [await, coroutine, never]
+max_findings: 2
+reference:
+  findings:
+    - {file: adlc/model/gateway.py, line: 11, severity: bug, summary: "emit is async but is not awaited; the coroutine never runs, so no usage event is recorded and the call is never billed."}

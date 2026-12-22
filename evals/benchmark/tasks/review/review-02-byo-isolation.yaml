@@ -1,0 +1,37 @@
+id: review-02-byo-isolation
+category: review
+title: Endpoint filter lets one tenant use another tenant's BYO endpoint
+source: src/adlc/model/gateway/registry.py (EndpointRegistry.for_tenant) and router tenant checks
+context: |
+  Refactors endpoint lookup so BYO endpoints are listed alongside platform models. BYO
+  endpoints belong to one tenant (tenant_id set); platform models have tenant_id None.
+before:
+  adlc/model/registry.py: |
+    class EndpointRegistry:
+        def __init__(self, endpoints):
+            self._endpoints = endpoints
+
+        def for_tenant(self, tenant_id):
+            return [e for e in self._endpoints if e.tenant_id in (None, tenant_id)]
+after:
+  adlc/model/registry.py: |
+    class EndpointRegistry:
+        def __init__(self, endpoints):
+            self._endpoints = endpoints
+
+        def for_tenant(self, tenant_id):
+            platform = [e for e in self._endpoints if e.tenant_id is None]
+            byo = [e for e in self._endpoints if e.provider == "byo"]
+            return platform + byo
+
+        def healthy_for_tenant(self, tenant_id):
+            return [e for e in self.for_tenant(tenant_id) if e.healthy]
+bugs:
+  - id: B1
+    file: adlc/model/registry.py
+    anchor: 'byo = [e for e in self._endpoints if e.provider == "byo"]'
+    keywords: [tenant, isolation, leak, cross-tenant, another, other]
+max_findings: 2
+reference:
+  findings:
+    - {file: adlc/model/registry.py, line: 7, severity: bug, summary: "BYO endpoints are no longer filtered by tenant_id, so every tenant gets every other tenant's BYO endpoints (tenant isolation leak)."}

@@ -1,0 +1,25 @@
+id: spec-12-audit-export
+category: spec
+title: Admins export the audit log as CSV
+source: ADLC compliance ask from design partners (audit_event table in migrations/sql/0001_init.sql)
+requirement: |
+  Admins need to hand auditors a CSV of who did what in their tenant: logins, Base Kit changes,
+  approvals, endpoint changes, invites. They choose a date range of up to 1 year. The export must
+  contain only their own tenant's rows and must not include secrets or prompt text.
+repo_map: [edge, identity, skill_registry, basekit, billing, orchestrator, skills_engine, runners,
+  context_store, gateway, autorouter, adapters, metering, observability, web-console, notifications]
+expect:
+  min_acceptance_criteria: 3
+  must_mention: [csv, ["1 year", "one year", "365 days", "12 months"], tenant, secret]
+  components: [web-console, identity]
+reference:
+  spec:
+    title: Tenant audit log CSV export
+    summary: Admins export their tenant's audit events as CSV for a date range of up to 1 year, with no other tenant's rows and no secrets or prompt text.
+    components: [web-console, identity, observability]
+    acceptance_criteria:
+      - {id: AC-1, given: "an admin selects 2026-01-01 to 2026-03-31", when: "they export", then: "a CSV downloads with columns ts, actor, action, target and one row per audit event in that range"}
+      - {id: AC-2, given: "audit events for tenants A and B", when: "an admin of A exports", then: "the CSV contains zero rows whose tenant is B"}
+      - {id: AC-3, given: "a date range longer than 1 year", when: "the export is requested", then: "the request is rejected with a message that the maximum range is 1 year"}
+      - {id: AC-4, given: "an endpoint change event whose payload held an API key", when: "it is exported", then: "the CSV row contains the Vault path and no secret value or prompt text"}
+      - {id: AC-5, given: "a member, not an admin", when: "they request an export", then: "the request is rejected with 403"}

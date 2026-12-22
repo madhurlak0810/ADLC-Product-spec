@@ -1,0 +1,26 @@
+id: spec-14-insurance-expiry
+category: spec
+title: Carrier insurance certificate expiry (customer domain)
+source: Freight brokerage design partner; compliance requirement customers run through adlc-spec
+requirement: |
+  Carriers must have a valid certificate of insurance (COI) on file to be offered loads. Warn
+  the carrier 30 days and 7 days before their COI expires. On the expiry date, stop offering
+  them new loads until a new COI is uploaded and approved by compliance. Loads already assigned
+  are not affected.
+repo_map: [tms-api, load-board, carrier-portal, shipper-portal, notifications, documents,
+  rating-engine, invoicing, compliance, integrations-edi]
+expect:
+  min_acceptance_criteria: 4
+  must_mention: [["30 days", "30-day", "30 day"], ["7 days", "7-day", "7 day"], ["already assigned", "assigned load"], compliance]
+  components: [compliance, carrier-portal]
+reference:
+  spec:
+    title: COI expiry warnings and offer block
+    summary: Warn carriers 30 and 7 days before their certificate of insurance expires; from the expiry date block new load offers until compliance approves a new COI; loads already assigned are unaffected.
+    components: [compliance, carrier-portal, load-board, notifications, documents]
+    acceptance_criteria:
+      - {id: AC-1, given: "a carrier whose COI expires on 2026-07-31", when: "the daily job runs on 2026-07-01", then: "the carrier receives a 30-day warning email"}
+      - {id: AC-2, given: "the same carrier", when: "the daily job runs on 2026-07-24", then: "the carrier receives a 7-day warning email"}
+      - {id: AC-3, given: "a carrier whose COI expired yesterday", when: "a broker searches carriers for a new load", then: "the carrier is excluded from offer results"}
+      - {id: AC-4, given: "a carrier with an expired COI and a load already assigned", when: "the COI expires", then: "the assigned load keeps its carrier and status"}
+      - {id: AC-5, given: "a carrier uploads a new COI", when: "compliance approves it", then: "the carrier appears in offer results again"}

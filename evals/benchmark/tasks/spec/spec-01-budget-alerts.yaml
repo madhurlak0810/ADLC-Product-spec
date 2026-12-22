@@ -1,0 +1,28 @@
+id: spec-01-budget-alerts
+category: spec
+title: Budget alerts at 80% and 100% of the tenant credit pool
+source: ADLC edge budget guard (src/adlc/edge/budget.py) and the billing alerts in the Product Spec
+requirement: |
+  Tenant owners get caught out when their credit pool runs out mid-month. Email the tenant's
+  owners and admins once when usage crosses 80% of the period's credit pool and once when it
+  crosses 100%. Crossing 100% must not stop runs already in flight, only new ones. Alerts reset
+  at the start of each billing period.
+repo_map: [edge, identity, skill_registry, basekit, billing, orchestrator, skills_engine, runners,
+  context_store, gateway, autorouter, adapters, metering, observability, web-console, notifications]
+expect:
+  min_acceptance_criteria: 4
+  must_mention: ["80%", "100%", ["in flight", "in-flight", "running"], period]
+  components: [edge, notifications]
+reference:
+  spec:
+    title: Credit pool alerts at 80% and 100%
+    summary: Email tenant owners and admins once per billing period when credit usage crosses 80% and 100% of the pool; 100% blocks new runs only, never runs in flight.
+    components: [edge, billing, identity, notifications]
+    acceptance_criteria:
+      - {id: AC-1, given: "a tenant with a 1,000-credit pool at 790 credits used this period", when: "a model call records 20 credits", then: "exactly one 80% alert email is sent to every user with role owner or admin"}
+      - {id: AC-2, given: "the 80% alert was already sent this period", when: "usage rises from 850 to 900 credits", then: "no further 80% email is sent"}
+      - {id: AC-3, given: "a run is in flight when usage crosses 100%", when: "the run makes its next model call", then: "the call succeeds and one 100% alert email is sent"}
+      - {id: AC-4, given: "usage is at or above 100% of the pool", when: "a user starts a new run", then: "the edge rejects it with reason 'tenant credit pool exhausted'"}
+      - {id: AC-5, given: "both alerts were sent in the previous billing period", when: "the new period starts and usage crosses 80%", then: "a new 80% alert email is sent"}
+    out_of_scope: ["Slack or in-app alerts", "per-project budget alerts"]
+    open_questions: ["Should members also receive the 100% alert?"]

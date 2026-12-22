@@ -1,0 +1,88 @@
+# Licence record for every self-hosted candidate (quality models and embedding models).
+#
+# The first draft of each entry says what we expect the licence to be. It does NOT count until
+# a person has read the licence at `source` (the model card and the LICENSE file in the repo
+# at the revision we will deploy) and filled in `verified_by` and `verified_on`. Until then the
+# harness marks the model "not cleared" and will not choose it.
+#
+# commercial_hosting:
+#   allowed      - we may serve it to paying tenants as a hosted service
+#   conditional  - allowed with conditions (user caps, use policies, attribution); needs a
+#                  recorded `signed_off: <name, date>` from legal before it counts as cleared
+#   forbidden    - research / non-production only
+#   unknown      - not checked yet
+
+models:
+  - hf_id: Qwen/Qwen2.5-Coder-7B-Instruct
+    license: Apache-2.0
+    commercial_hosting: allowed
+    conditions: "Keep the licence and NOTICE. (The 3B size uses a different, research-only licence.)"
+    source: https://huggingface.co/Qwen/Qwen2.5-Coder-7B-Instruct
+    verified_by: ""
+    verified_on: ""
+
+  - hf_id: mistralai/Devstral-Small-2507
+    license: Apache-2.0
+    commercial_hosting: allowed
+    conditions: "Keep the licence. Do not confuse with Codestral, which is non-production only."
+    source: https://huggingface.co/mistralai/Devstral-Small-2507
+    verified_by: ""
+    verified_on: ""
+
+  - hf_id: Qwen/Qwen3-Coder-30B-A3B-Instruct
+    license: Apache-2.0
+    commercial_hosting: allowed
+    conditions: "Keep the licence and NOTICE."
+    source: https://huggingface.co/Qwen/Qwen3-Coder-30B-A3B-Instruct
+    verified_by: ""
+    verified_on: ""
+
+  - hf_id: openai/gpt-oss-120b
+    license: Apache-2.0
+    commercial_hosting: allowed
+    conditions: "Apache-2.0 plus the gpt-oss usage policy; check that the policy fits a hosted service."
+    source: https://huggingface.co/openai/gpt-oss-120b
+    verified_by: ""
+    verified_on: ""
+
+  # Embedding candidates
+  - hf_id: Qwen/Qwen3-Embedding-0.6B
+    license: Apache-2.0
+    commercial_hosting: allowed
+    conditions: "Keep the licence and NOTICE."
+    source: https://huggingface.co/Qwen/Qwen3-Embedding-0.6B
+    verified_by: ""
+    verified_on: ""
+
+  - hf_id: BAAI/bge-m3
+    license: MIT
+    commercial_hosting: allowed
+    conditions: "Keep the copyright notice."
+    source: https://huggingface.co/BAAI/bge-m3
+    verified_by: ""
+    verified_on: ""
+
+  - hf_id: nomic-ai/nomic-embed-code
+    license: Apache-2.0
+    commercial_hosting: allowed
+    conditions: "Keep the licence."
+    source: https://huggingface.co/nomic-ai/nomic-embed-code
+    verified_by: ""
+    verified_on: ""
+
+  # Looked at and ruled out. Kept here so nobody adds them back without reading why.
+  - hf_id: mistralai/Codestral-22B-v0.1
+    license: Mistral AI Non-Production License
+    commercial_hosting: forbidden
+    conditions: "Non-production use only; commercial use needs a separate licence from Mistral."
+    source: https://huggingface.co/mistralai/Codestral-22B-v0.1
+    verified_by: ""
+    verified_on: ""
+
+  - hf_id: Qwen/Qwen2.5-Coder-3B-Instruct
+    license: Qwen Research License
+    commercial_hosting: forbidden
+    conditions: "Research use only."
+    source: https://huggingface.co/Qwen/Qwen2.5-Coder-3B-Instruct
+    verified_by: ""
+    verified_on: ""

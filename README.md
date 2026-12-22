@@ -16,10 +16,43 @@ behind interfaces with stubs or `TODO`s.
 pip install -e '.[dev,orchestrator]'
 make ci                                     # ruff, ruff format, mypy, pytest (same as CI)
 python -m adlc.control.basekit.cli examples/base-kit.yaml
-docker compose up -d                        # Postgres+pgvector, Redis, Redpanda, ClickHouse, Temporal, MinIO, Vault
-make migrate                                # apply migrations/ as adlc_migrator
+make dev                                    # local stack, migrated and seeded (see below)
 uvicorn adlc.model.gateway.app:app --app-dir src --port 8090
 ```
+
+## Local development
+
+You need Docker (with Compose v2) and Python 3.12+.
+
+```bash
+pip install -e '.[dev,orchestrator]'
+make dev          # start the stack, wait until every service is healthy, migrate, seed
+make test         # database tests use the compose Postgres (a throwaway database per run)
+make run-edge     # API edge on :8080
+make dev-reset    # stop the stack and delete its volumes; the next `make dev` starts fresh
+```
+
+`make dev` creates `.env` from `.env.example` the first time; edit `.env`, not the example.
+Running it again is safe: services that are running stay up, migrations at head do nothing,
+and the seed skips rows that already exist.
+
+What the stack gives you:
+
+| Service | Port | Set up on start |
+| --- | --- | --- |
+| Postgres + pgvector | 5432 | roles `adlc_migrator` and `adlc_app` (`infra/postgres/init/`) |
+| Redis | 6379 | |
+| Redpanda (Kafka API) | 19092 | topic `adlc.usage.v1` |
+| ClickHouse | 8123 | DDL from `infra/clickhouse/` |
+| Temporal | 7233 | namespace `default` (in its own databases) |
+| MinIO | 9000 | buckets `skills` and `artifacts`; credentials from `.env` |
+| Vault (dev mode, token `dev`) | 8200 | KV v2 mount `tenants/` for tenant secrets |
+
+`scripts/seed_dev.py` (`make seed`) adds the demo tenant `t_dev` (the tenant the edge resolves
+every dev token to) with owner `u_dev`, a Base Kit version compiled from
+`examples/base-kit.yaml`, the `adlc-spec` skill published to the `skills` bucket, and the hosted
+model endpoints. Vault in dev mode keeps everything in memory, so its data is gone after a
+restart; the `tenants/` mount comes back by itself.
 
 ## Component map
 

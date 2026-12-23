@@ -109,8 +109,9 @@ Other parts of the repo:
 
 ## Open items carried from the spec
 
-- The credit formula constants in `control/billing/rating.py` must be copied from the Product
-  Spec Sheet.
+- Credit formula `v1` in `control/billing/rating.py` uses the Product Spec Sheet constants.
+  Still open, for the pricing owner: `credits_per_1k_tokens`, `usd_per_credit` and
+  `frontier_margin`.
 - Model catalogue, prices and tokenizer: pending P0-02. See `common/tokens.py` and
   `model/gateway/registry.py`.
 - Serving engine (vLLM or SGLang) and embedding dimension (`vector(1024)`): pending P0-02.

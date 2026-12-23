@@ -1,0 +1,25 @@
+id: spec-04-usage-dedupe
+category: spec
+title: Exactly-once rating of usage events
+source: ADLC metering pipeline (metering/pipeline.py, infra/clickhouse/001_usage.sql)
+requirement: |
+  Billing must never charge twice for the same model call, even when the gateway retries
+  emitting an event or the consumer restarts mid-batch. Events with a bad or missing signature
+  must be rejected and counted so we can alert on them.
+repo_map: [edge, identity, skill_registry, basekit, billing, orchestrator, skills_engine, runners,
+  context_store, gateway, autorouter, adapters, metering, observability, web-console, notifications]
+expect:
+  min_acceptance_criteria: 3
+  must_mention: ["idempotency", "signature"]
+  components: [metering, billing]
+reference:
+  spec:
+    title: Exactly-once usage rating
+    summary: Usage events are deduplicated by idempotency key across retries and consumer restarts, and badly signed events are rejected and counted.
+    components: [metering, billing, gateway, observability]
+    acceptance_criteria:
+      - {id: AC-1, given: "the gateway emits the same event twice with one idempotency key", when: "the consumer processes both", then: "one row is stored and the rated credits equal one call"}
+      - {id: AC-2, given: "the consumer crashes after storing an event but before committing its offset", when: "it restarts and re-reads the event", then: "no second row is stored for that idempotency key"}
+      - {id: AC-3, given: "an event whose signature does not verify against any trusted key", when: "the consumer receives it", then: "it is not stored and the rejected_events counter increases by 1"}
+      - {id: AC-4, given: "an event with an empty sig field", when: "the consumer receives it", then: "it is rejected the same way as a bad signature"}
+    out_of_scope: ["re-rating historical periods"]

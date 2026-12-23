@@ -1,0 +1,81 @@
+id: code-12-project-slug
+category: code
+kind: single-file
+title: URL slugs for project names
+source: ADLC web console project creation (projects are addressed by slug)
+instruction: |
+  Implement `project_slug(name: str, existing: set[str]) -> str` in adlc_mini/slug.py:
+  - fold to ASCII by NFKD-normalising and dropping non-ASCII characters, then lowercase;
+  - replace every run of characters other than a-z and 0-9 with a single `-`, and strip `-`
+    from both ends;
+  - cut to at most 40 characters, then strip any trailing `-` again;
+  - if the result is empty, use `project`;
+  - if the slug is in `existing`, append `-2`, `-3`, ... (the first free one), keeping the whole
+    slug within 40 characters by shortening the base (and stripping a trailing `-` from it).
+files:
+  adlc_mini/__init__.py: ""
+  adlc_mini/slug.py: |
+    """Project slugs."""
+tests:
+  tests/test_slug.py: |
+    from adlc_mini.slug import project_slug
+
+
+    def test_basic():
+        assert project_slug("Invoice Approval v2!", set()) == "invoice-approval-v2"
+
+
+    def test_unicode():
+        assert project_slug("Café Größe — Ünïcode", set()) == "cafe-groe-unicode"
+
+
+    def test_empty():
+        assert project_slug("!!!", set()) == "project"
+        assert project_slug("日本", {"project"}) == "project-2"
+
+
+    def test_length():
+        s = project_slug("a" * 39 + " b" + "c" * 10, set())
+        assert s == "a" * 39 and len(s) <= 40
+
+
+    def test_collisions():
+        assert project_slug("Billing", {"billing"}) == "billing-2"
+        assert project_slug("Billing", {"billing", "billing-2"}) == "billing-3"
+
+
+    def test_collision_keeps_length():
+        base = "x" * 40
+        s = project_slug(base, {base})
+        assert s == "x" * 38 + "-2"
+        s2 = project_slug("y" * 37 + "-zz", {"y" * 37 + "-zz"})
+        assert s2 == "y" * 37 + "-2"
+reference:
+  files:
+    adlc_mini/slug.py: |
+      """Project slugs."""
+
+      import re
+      import unicodedata
+
+      MAX = 40
+
+
+      def _base(name: str) -> str:
+          ascii_ = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode()
+          s = re.sub(r"[^a-z0-9]+", "-", ascii_.lower()).strip("-")
+          s = s[:MAX].rstrip("-")
+          return s or "project"
+
+
+      def project_slug(name: str, existing: set[str]) -> str:
+          base = _base(name)
+          if base not in existing:
+              return base
+          n = 2
+          while True:
+              suffix = f"-{n}"
+              cand = base[: MAX - len(suffix)].rstrip("-") + suffix
+              if cand not in existing:
+                  return cand
+              n += 1

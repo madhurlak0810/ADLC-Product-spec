@@ -87,6 +87,8 @@ Other parts of the repo:
 - `examples/base-kit.yaml`: an example Base Kit.
 - `infra/`: Terraform outline, vLLM deployment scaled by KEDA, ClickHouse DDL.
 - `web/`: Next.js stubs for the workspace and admin console.
+- `evals/benchmark/`: the P0-02 model benchmark (50-task eval set, serving and cost
+  measurement, licence record). `make benchmark-validate` checks the eval set without a GPU.
 
 ## Invariants the code enforces
 
@@ -112,5 +114,7 @@ Other parts of the repo:
 - Model catalogue, prices and tokenizer: pending P0-02. See `common/tokens.py` and
   `model/gateway/registry.py`.
 - Serving engine (vLLM or SGLang) and embedding dimension (`vector(1024)`): pending P0-02.
+  The benchmark that decides these is in `evals/benchmark/` (`make benchmark`); the decision
+  goes in `docs/decisions/0001-base-model.md`.
 - Open questions from the spec: LoRA adapters per tenant, the IDE plugin's metering path, repo
   hosts beyond GitHub, and the minimum GPU footprint.

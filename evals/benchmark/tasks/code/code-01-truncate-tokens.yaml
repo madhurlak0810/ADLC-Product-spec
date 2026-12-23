@@ -1,0 +1,86 @@
+id: code-01-truncate-tokens
+category: code
+kind: single-file
+title: truncate_to_tokens can return more tokens than asked for
+source: src/adlc/common/tokens.py (the truncation used for context budgets)
+instruction: |
+  `truncate_to_tokens(text, max_tokens)` in adlc_mini/tokens.py is used to enforce context
+  budgets, but its result can be longer than `max_tokens` tokens. Fix it so that:
+  - `count_tokens(result) <= max_tokens` always holds;
+  - text that already fits is returned unchanged;
+  - when text is cut and there is room, the result ends with `TRUNCATION_MARKER`;
+  - when `max_tokens * 4` characters cannot even hold the marker, return the first
+    `max_tokens * 4` characters with no marker;
+  - `max_tokens <= 0` returns "".
+  Do not change `count_tokens`.
+files:
+  adlc_mini/__init__.py: ""
+  adlc_mini/tokens.py: |
+    """Token counting. A heuristic until the base model's tokenizer is chosen."""
+
+    TRUNCATION_MARKER = "\n…[truncated]"
+
+
+    def count_tokens(text: str) -> int:
+        if not text:
+            return 0
+        return max(1, (len(text) + 3) // 4)
+
+
+    def truncate_to_tokens(text: str, max_tokens: int) -> str:
+        if count_tokens(text) <= max_tokens:
+            return text
+        return text[: max(0, max_tokens * 4 - 16)] + TRUNCATION_MARKER
+tests:
+  tests/test_tokens.py: |
+    from adlc_mini.tokens import TRUNCATION_MARKER, count_tokens, truncate_to_tokens
+
+
+    def test_never_over_budget():
+        text = "x" * 5000
+        for m in range(0, 60):
+            out = truncate_to_tokens(text, m)
+            assert count_tokens(out) <= m, m
+
+
+    def test_fits_unchanged():
+        assert truncate_to_tokens("hello world", 10) == "hello world"
+
+
+    def test_marker_when_room():
+        out = truncate_to_tokens("y" * 1000, 20)
+        assert out.endswith(TRUNCATION_MARKER)
+        assert len(out) == 80
+
+
+    def test_no_room_for_marker():
+        out = truncate_to_tokens("abcdefghijklmnop" * 10, 2)
+        assert out == "abcdefgh"
+
+
+    def test_non_positive():
+        assert truncate_to_tokens("abc", 0) == ""
+        assert truncate_to_tokens("abc", -3) == ""
+reference:
+  files:
+    adlc_mini/tokens.py: |
+      """Token counting. A heuristic until the base model's tokenizer is chosen."""
+
+      TRUNCATION_MARKER = "\n…[truncated]"
+
+
+      def count_tokens(text: str) -> int:
+          if not text:
+              return 0
+          return max(1, (len(text) + 3) // 4)
+
+
+      def truncate_to_tokens(text: str, max_tokens: int) -> str:
+          if max_tokens <= 0:
+              return ""
+          if count_tokens(text) <= max_tokens:
+              return text
+          limit = max_tokens * 4
+          if limit <= len(TRUNCATION_MARKER):
+              return text[:limit]
+          return text[: limit - len(TRUNCATION_MARKER)] + TRUNCATION_MARKER

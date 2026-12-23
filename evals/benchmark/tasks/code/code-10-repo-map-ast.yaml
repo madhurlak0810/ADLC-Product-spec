@@ -1,0 +1,104 @@
+id: code-10-repo-map-ast
+category: code
+kind: single-file
+title: Build the repo map outline with ast instead of regexes
+source: src/adlc/execution/context_store/repo_map.py (regex outline misses methods and async defs)
+instruction: |
+  Rewrite `outline(source: str) -> list[str]` in adlc_mini/repo_map.py using the `ast` module.
+  It returns one entry per public definition, in source order:
+  - `func:<name>` for a module-level `def` or `async def`;
+  - `class:<Name>` for a module-level class;
+  - `method:<Class>.<name>` for a `def` or `async def` directly in a module-level class body.
+  "Public" means the name does not start with `_`, except that `__init__` methods are kept.
+  Do not descend into nested functions or nested classes. If the source does not parse, return [].
+files:
+  adlc_mini/__init__.py: ""
+  adlc_mini/repo_map.py: |
+    """Repo map: a compact outline of a Python file for the model's context."""
+
+    import re
+
+    _DEF = re.compile(r"^(def|class) (\w+)", re.MULTILINE)
+
+
+    def outline(source: str) -> list[str]:
+        out = []
+        for kind, name in _DEF.findall(source):
+            if not name.startswith("_"):
+                out.append(f"{'func' if kind == 'def' else 'class'}:{name}")
+        return out
+tests:
+  tests/test_repo_map.py: |
+    from adlc_mini.repo_map import outline
+
+    SRC = '''
+    import x
+
+    def public(a): pass
+
+    def _private(): pass
+
+    async def fetch():
+        def inner(): pass
+
+    class Router:
+        def __init__(self): pass
+        def route(self): pass
+        async def aroute(self): pass
+        def _helper(self): pass
+        class Inner:
+            def nope(self): pass
+
+    class _Hidden:
+        def visible_method(self): pass
+
+    if True:
+        def conditional(): pass
+    '''
+
+
+    def test_outline():
+        assert outline(SRC) == [
+            "func:public",
+            "func:fetch",
+            "class:Router",
+            "method:Router.__init__",
+            "method:Router.route",
+            "method:Router.aroute",
+        ]
+
+
+    def test_syntax_error():
+        assert outline("def broken(:\n") == []
+
+
+    def test_empty():
+        assert outline("") == []
+reference:
+  files:
+    adlc_mini/repo_map.py: |
+      """Repo map: a compact outline of a Python file for the model's context."""
+
+      import ast
+
+
+      def _public(name: str) -> bool:
+          return not name.startswith("_")
+
+
+      def outline(source: str) -> list[str]:
+          try:
+              tree = ast.parse(source)
+          except SyntaxError:
+              return []
+          out = []
+          funcs = (ast.FunctionDef, ast.AsyncFunctionDef)
+          for node in tree.body:
+              if isinstance(node, funcs) and _public(node.name):
+                  out.append(f"func:{node.name}")
+              elif isinstance(node, ast.ClassDef) and _public(node.name):
+                  out.append(f"class:{node.name}")
+                  for item in node.body:
+                      if isinstance(item, funcs) and (_public(item.name) or item.name == "__init__"):
+                          out.append(f"method:{node.name}.{item.name}")
+          return out

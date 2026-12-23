@@ -1,0 +1,39 @@
+id: review-15-clean-refactor
+category: review
+title: Extract the cached-prefix builder (correct refactor)
+source: src/adlc/execution/skills_engine/context.py (prefix = platform text + org profile)
+context: |
+  Pure refactor: moves building of the cached prefix into its own function so the prefix
+  stability check and the hash can be unit-tested. Behaviour must not change.
+before:
+  adlc/skills_engine/context.py: |
+    import hashlib
+
+    from adlc.skills_engine.stability import assert_stable_prefix
+
+
+    def assemble(platform_text, org_profile, rest):
+        prefix = platform_text.rstrip() + "\n\n" + org_profile.rstrip() + "\n"
+        assert_stable_prefix(prefix)
+        prefix_hash = hashlib.sha256(prefix.encode()).hexdigest()
+        return [{"role": "system", "content": prefix}, *rest], prefix_hash
+after:
+  adlc/skills_engine/context.py: |
+    import hashlib
+
+    from adlc.skills_engine.stability import assert_stable_prefix
+
+
+    def build_prefix(platform_text, org_profile):
+        prefix = platform_text.rstrip() + "\n\n" + org_profile.rstrip() + "\n"
+        assert_stable_prefix(prefix)
+        return prefix, hashlib.sha256(prefix.encode()).hexdigest()
+
+
+    def assemble(platform_text, org_profile, rest):
+        prefix, prefix_hash = build_prefix(platform_text, org_profile)
+        return [{"role": "system", "content": prefix}, *rest], prefix_hash
+bugs: []
+max_findings: 0
+reference:
+  findings: []

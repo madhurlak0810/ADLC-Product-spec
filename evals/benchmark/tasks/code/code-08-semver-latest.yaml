@@ -1,0 +1,87 @@
+id: code-08-semver-latest
+category: code
+kind: single-file
+title: Pick the latest skill version with real semver ordering
+source: src/adlc/control/skill_registry/registry.py (_semver and "follow latest")
+instruction: |
+  `latest()` in adlc_mini/versions.py sorts version strings as text, so "1.10.0" loses to
+  "1.9.0" and pre-releases break it. Rewrite it with Semantic Versioning 2.0.0 precedence:
+  - versions are `MAJOR.MINOR.PATCH` with an optional `-prerelease` (dot-separated identifiers)
+    and optional `+build` metadata, which is ignored for ordering;
+  - a pre-release sorts before its release; identifiers compare numerically when both are
+    digits, as ASCII text otherwise, numeric before alphanumeric, and a shorter list of
+    identifiers sorts first when all shared ones are equal;
+  - `latest(versions, include_prerelease=False)` returns the highest version string exactly as
+    given, skipping pre-releases unless asked, and None if nothing qualifies;
+  - an invalid version string raises ValueError.
+files:
+  adlc_mini/__init__.py: ""
+  adlc_mini/versions.py: |
+    """Skill version selection."""
+
+
+    def latest(versions: list[str], include_prerelease: bool = False) -> str | None:
+        cands = [v for v in versions if include_prerelease or "-" not in v]
+        return max(cands) if cands else None
+tests:
+  tests/test_versions.py: |
+    import pytest
+
+    from adlc_mini.versions import latest
+
+
+    def test_numeric():
+        assert latest(["1.9.0", "1.10.0", "1.2.3"]) == "1.10.0"
+
+
+    def test_prerelease_skipped_by_default():
+        assert latest(["1.0.0", "2.0.0-rc.1"]) == "1.0.0"
+        assert latest(["2.0.0-rc.1"]) is None
+
+
+    def test_prerelease_order():
+        vs = ["1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-beta",
+              "1.0.0-beta.2", "1.0.0-beta.11", "1.0.0-rc.1"]
+        for i in range(1, len(vs)):
+            assert latest(vs[: i + 1], include_prerelease=True) == vs[i]
+        assert latest(vs + ["1.0.0"], include_prerelease=True) == "1.0.0"
+
+
+    def test_build_metadata_kept_and_ignored():
+        assert latest(["1.0.1+build.5", "1.0.0"]) == "1.0.1+build.5"
+
+
+    @pytest.mark.parametrize("bad", ["1.0", "v1.0.0", "1.0.0-", "01.0.0", "a.b.c"])
+    def test_invalid(bad):
+        with pytest.raises(ValueError):
+            latest(["1.0.0", bad])
+reference:
+  files:
+    adlc_mini/versions.py: |
+      """Skill version selection."""
+
+      import re
+
+      _SEMVER = re.compile(
+          r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)"
+          r"(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?"
+          r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$"
+      )
+
+
+      def _key(v: str):
+          m = _SEMVER.match(v)
+          if not m:
+              raise ValueError(f"not a semantic version: {v!r}")
+          core = tuple(int(m.group(i)) for i in (1, 2, 3))
+          pre = m.group(4)
+          if pre is None:
+              return (core, 1, ())
+          ids = tuple((0, int(p), "") if p.isdigit() else (1, 0, p) for p in pre.split("."))
+          return (core, 0, ids)
+
+
+      def latest(versions: list[str], include_prerelease: bool = False) -> str | None:
+          keyed = [(_key(v), v) for v in versions]
+          cands = [(k, v) for k, v in keyed if include_prerelease or k[1] == 1]
+          return max(cands)[1] if cands else None

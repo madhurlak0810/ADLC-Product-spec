@@ -1,0 +1,99 @@
+id: code-17-escalation
+category: code
+kind: multi-file
+title: Escalate one tier after two failed repairs, frontier only if allowed
+source: src/adlc/execution/skills_engine/engine.py (2 repairs then escalate) and model/tiers.py
+instruction: |
+  Implement step escalation:
+  - adlc_mini/tiers.py: add `Tier.next(self) -> "Tier | None"`, the next tier up, or None for
+    FRONTIER.
+  - adlc_mini/escalation.py: implement `next_attempt(tier, failed_attempts, allow_frontier)`
+    returning `(tier, repairs_left)` for the next attempt, or None when the step must fail:
+    * a step gets `MAX_REPAIRS` (2) repairs on a tier: if `failed_attempts <= MAX_REPAIRS`,
+      stay on the same tier and return `(tier, MAX_REPAIRS - failed_attempts)`;
+    * otherwise escalate to `tier.next()` with `repairs_left = MAX_REPAIRS`; escalating into
+      FRONTIER only happens when `allow_frontier` is True;
+    * return None when there is no tier to escalate to.
+    `failed_attempts` counts failures on the current tier, so it is reset by the caller after
+    an escalation. A negative `failed_attempts` raises ValueError.
+files:
+  adlc_mini/__init__.py: ""
+  adlc_mini/tiers.py: |
+    from enum import IntEnum
+
+
+    class Tier(IntEnum):
+        SMALL = 0
+        MEDIUM = 1
+        LARGE = 2
+        FRONTIER = 3
+  adlc_mini/escalation.py: |
+    from adlc_mini.tiers import Tier
+
+    MAX_REPAIRS = 2
+
+
+    def next_attempt(tier: Tier, failed_attempts: int, allow_frontier: bool):
+        raise NotImplementedError
+tests:
+  tests/test_escalation.py: |
+    import pytest
+
+    from adlc_mini.escalation import MAX_REPAIRS, next_attempt
+    from adlc_mini.tiers import Tier
+
+
+    def test_tier_next():
+        assert Tier.SMALL.next() is Tier.MEDIUM
+        assert Tier.LARGE.next() is Tier.FRONTIER
+        assert Tier.FRONTIER.next() is None
+
+
+    def test_repairs_on_same_tier():
+        assert next_attempt(Tier.MEDIUM, 0, False) == (Tier.MEDIUM, 2)
+        assert next_attempt(Tier.MEDIUM, 1, False) == (Tier.MEDIUM, 1)
+        assert next_attempt(Tier.MEDIUM, 2, False) == (Tier.MEDIUM, 0)
+
+
+    def test_escalates_after_two_repairs():
+        assert next_attempt(Tier.MEDIUM, 3, False) == (Tier.LARGE, MAX_REPAIRS)
+
+
+    def test_frontier_only_when_allowed():
+        assert next_attempt(Tier.LARGE, 3, False) is None
+        assert next_attempt(Tier.LARGE, 3, True) == (Tier.FRONTIER, MAX_REPAIRS)
+        assert next_attempt(Tier.FRONTIER, 3, True) is None
+
+
+    def test_negative():
+        with pytest.raises(ValueError):
+            next_attempt(Tier.SMALL, -1, True)
+reference:
+  files:
+    adlc_mini/tiers.py: |
+      from enum import IntEnum
+
+
+      class Tier(IntEnum):
+          SMALL = 0
+          MEDIUM = 1
+          LARGE = 2
+          FRONTIER = 3
+
+          def next(self) -> "Tier | None":
+              return None if self is Tier.FRONTIER else Tier(self + 1)
+    adlc_mini/escalation.py: |
+      from adlc_mini.tiers import Tier
+
+      MAX_REPAIRS = 2
+
+
+      def next_attempt(tier: Tier, failed_attempts: int, allow_frontier: bool):
+          if failed_attempts < 0:
+              raise ValueError("failed_attempts must be non-negative")
+          if failed_attempts <= MAX_REPAIRS:
+              return tier, MAX_REPAIRS - failed_attempts
+          up = tier.next()
+          if up is None or (up is Tier.FRONTIER and not allow_frontier):
+              return None
+          return up, MAX_REPAIRS

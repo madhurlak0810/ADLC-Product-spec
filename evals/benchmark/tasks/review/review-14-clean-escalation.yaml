@@ -1,0 +1,30 @@
+id: review-14-clean-escalation
+category: review
+title: Escalate one tier, frontier only when allowed (correct change)
+source: src/adlc/execution/skills_engine/engine.py and src/adlc/model/tiers.py
+context: |
+  After two failed repairs a step escalates one tier. Frontier is used only when the tenant's
+  policy allows it. Tier is an IntEnum SMALL=0, MEDIUM=1, LARGE=2, FRONTIER=3.
+before:
+  adlc/skills_engine/escalate.py: |
+    from adlc.model.tiers import Tier
+
+
+    def escalate(tier, allow_frontier):
+        return None
+after:
+  adlc/skills_engine/escalate.py: |
+    from adlc.model.tiers import Tier
+
+
+    def escalate(tier, allow_frontier):
+        if tier >= Tier.FRONTIER:
+            return None
+        nxt = Tier(tier + 1)
+        if nxt == Tier.FRONTIER and not allow_frontier:
+            return None
+        return nxt
+bugs: []
+max_findings: 0
+reference:
+  findings: []

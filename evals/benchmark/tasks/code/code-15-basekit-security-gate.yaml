@@ -1,0 +1,143 @@
+id: code-15-basekit-security-gate
+category: code
+kind: multi-file
+title: Add a security gate type to the Base Kit
+source: src/adlc/control/basekit/schema.py and compiler.py (gates compiled from the Base Kit)
+instruction: |
+  Tenants want a `security` gate in their Base Kit. Make these changes:
+  - adlc_mini/schema.py: add "security" to `GATE_TYPES`, and make `validate_kit` accept an
+    optional top-level `security` mapping with an optional string `command`. Anything else
+    under `security`, or a non-string `command`, is a `KitError`.
+  - adlc_mini/compiler.py: `compile_gates(kit)` must emit a `Gate("security", <command>)` when
+    "security" is listed in `kit["gates"]`, using `kit["security"]["command"]` if given and
+    `DEFAULT_SECURITY_COMMAND` ("semgrep --config auto --error") otherwise.
+  Gates keep the order they are listed in. `compile_gates` validates the kit first.
+files:
+  adlc_mini/__init__.py: ""
+  adlc_mini/schema.py: |
+    GATE_TYPES = {"format", "lint", "typecheck", "tests"}
+    TOP_LEVEL = {"gates", "commands"}
+
+
+    class KitError(ValueError):
+        pass
+
+
+    def validate_kit(kit: dict) -> None:
+        unknown = set(kit) - TOP_LEVEL
+        if unknown:
+            raise KitError(f"unknown keys {sorted(unknown)}")
+        for g in kit.get("gates", []):
+            if g not in GATE_TYPES:
+                raise KitError(f"unknown gate {g!r}")
+  adlc_mini/compiler.py: |
+    from dataclasses import dataclass
+
+    from adlc_mini.schema import validate_kit
+
+    DEFAULT_COMMANDS = {
+        "format": "ruff format --check .",
+        "lint": "ruff check .",
+        "typecheck": "mypy .",
+        "tests": "pytest -q",
+    }
+
+
+    @dataclass(frozen=True)
+    class Gate:
+        name: str
+        command: str
+
+
+    def compile_gates(kit: dict) -> list[Gate]:
+        validate_kit(kit)
+        commands = {**DEFAULT_COMMANDS, **kit.get("commands", {})}
+        return [Gate(g, commands[g]) for g in kit.get("gates", [])]
+tests:
+  tests/test_kit.py: |
+    import pytest
+
+    from adlc_mini.compiler import DEFAULT_SECURITY_COMMAND, Gate, compile_gates
+    from adlc_mini.schema import KitError
+
+
+    def test_default_security_command():
+        assert DEFAULT_SECURITY_COMMAND == "semgrep --config auto --error"
+        gates = compile_gates({"gates": ["lint", "security", "tests"]})
+        assert gates == [
+            Gate("lint", "ruff check ."),
+            Gate("security", "semgrep --config auto --error"),
+            Gate("tests", "pytest -q"),
+        ]
+
+
+    def test_custom_security_command():
+        gates = compile_gates({"gates": ["security"], "security": {"command": "bandit -r src"}})
+        assert gates == [Gate("security", "bandit -r src")]
+
+
+    def test_security_block_without_gate_is_ignored():
+        assert compile_gates({"gates": ["lint"], "security": {}}) == [Gate("lint", "ruff check .")]
+
+
+    @pytest.mark.parametrize("kit", [
+        {"gates": ["security"], "security": {"command": 3}},
+        {"gates": ["security"], "security": {"cmd": "x"}},
+        {"gates": ["security"], "security": "semgrep"},
+        {"gates": ["vibes"]},
+    ])
+    def test_invalid(kit):
+        with pytest.raises(KitError):
+            compile_gates(kit)
+reference:
+  files:
+    adlc_mini/schema.py: |
+      GATE_TYPES = {"format", "lint", "typecheck", "tests", "security"}
+      TOP_LEVEL = {"gates", "commands", "security"}
+
+
+      class KitError(ValueError):
+          pass
+
+
+      def validate_kit(kit: dict) -> None:
+          unknown = set(kit) - TOP_LEVEL
+          if unknown:
+              raise KitError(f"unknown keys {sorted(unknown)}")
+          for g in kit.get("gates", []):
+              if g not in GATE_TYPES:
+                  raise KitError(f"unknown gate {g!r}")
+          if "security" in kit:
+              sec = kit["security"]
+              if not isinstance(sec, dict):
+                  raise KitError("security must be a mapping")
+              extra = set(sec) - {"command"}
+              if extra:
+                  raise KitError(f"unknown security keys {sorted(extra)}")
+              if "command" in sec and not isinstance(sec["command"], str):
+                  raise KitError("security.command must be a string")
+    adlc_mini/compiler.py: |
+      from dataclasses import dataclass
+
+      from adlc_mini.schema import validate_kit
+
+      DEFAULT_COMMANDS = {
+          "format": "ruff format --check .",
+          "lint": "ruff check .",
+          "typecheck": "mypy .",
+          "tests": "pytest -q",
+      }
+      DEFAULT_SECURITY_COMMAND = "semgrep --config auto --error"
+
+
+      @dataclass(frozen=True)
+      class Gate:
+          name: str
+          command: str
+
+
+      def compile_gates(kit: dict) -> list[Gate]:
+          validate_kit(kit)
+          commands = {**DEFAULT_COMMANDS, **kit.get("commands", {})}
+          commands["security"] = kit.get("security", {}).get("command", DEFAULT_SECURITY_COMMAND)
+          return [Gate(g, commands[g]) for g in kit.get("gates", [])]

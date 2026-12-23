@@ -1,0 +1,70 @@
+id: code-06-idempotency-key
+category: code
+kind: single-file
+title: Stable idempotency keys for model-call usage events
+source: src/adlc/model/gateway/service.py and src/adlc/common/events.py (idempotency_key)
+instruction: |
+  Implement `idempotency_key(tenant_id: str, step_run_id: str, call_index: int) -> str` in
+  adlc_mini/ids.py. Retries of the same call must produce the same key, so it is derived only
+  from its arguments:
+  - the key is `"uk_"` followed by the first 32 hex characters of the SHA-256 of the UTF-8
+    string `f"{tenant_id}|{step_run_id}|{call_index}"`;
+  - raise ValueError if `tenant_id` or `step_run_id` is empty or contains `|`, or if
+    `call_index` is negative or not an int (a bool is not accepted either).
+files:
+  adlc_mini/__init__.py: ""
+  adlc_mini/ids.py: |
+    """Identifiers."""
+
+    import secrets
+
+
+    def new_id(prefix: str) -> str:
+        return f"{prefix}_{secrets.token_hex(8)}"
+tests:
+  tests/test_ids.py: |
+    import hashlib
+
+    import pytest
+
+    from adlc_mini.ids import idempotency_key
+
+
+    def test_value():
+        want = "uk_" + hashlib.sha256(b"t_1|step_9|2").hexdigest()[:32]
+        assert idempotency_key("t_1", "step_9", 2) == want
+
+
+    def test_stable_and_distinct():
+        assert idempotency_key("t", "s", 0) == idempotency_key("t", "s", 0)
+        assert idempotency_key("t", "s", 0) != idempotency_key("t", "s", 1)
+
+
+    @pytest.mark.parametrize("args", [
+        ("", "s", 0), ("t", "", 0), ("t|x", "s", 0), ("t", "s|y", 0),
+        ("t", "s", -1), ("t", "s", True), ("t", "s", 1.0),
+    ])
+    def test_rejects(args):
+        with pytest.raises(ValueError):
+            idempotency_key(*args)
+reference:
+  files:
+    adlc_mini/ids.py: |
+      """Identifiers."""
+
+      import hashlib
+      import secrets
+
+
+      def new_id(prefix: str) -> str:
+          return f"{prefix}_{secrets.token_hex(8)}"
+
+
+      def idempotency_key(tenant_id: str, step_run_id: str, call_index: int) -> str:
+          for name, v in (("tenant_id", tenant_id), ("step_run_id", step_run_id)):
+              if not v or "|" in v:
+                  raise ValueError(f"bad {name}: {v!r}")
+          if isinstance(call_index, bool) or not isinstance(call_index, int) or call_index < 0:
+              raise ValueError(f"bad call_index: {call_index!r}")
+          raw = f"{tenant_id}|{step_run_id}|{call_index}".encode()
+          return "uk_" + hashlib.sha256(raw).hexdigest()[:32]

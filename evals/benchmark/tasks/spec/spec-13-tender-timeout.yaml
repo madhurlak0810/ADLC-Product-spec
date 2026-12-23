@@ -1,0 +1,24 @@
+id: spec-13-tender-timeout
+category: spec
+title: Load tender acceptance timeout (customer domain)
+source: Freight brokerage design partner (examples/base-kit.yaml domain); a requirement customers run through adlc-spec
+requirement: |
+  When we tender a load to a carrier, they have 2 hours to accept or decline in the carrier
+  portal. If they do nothing, the tender expires and the load goes back on the load board so the
+  next carrier can be offered it. The broker who owns the load is notified on decline or expiry.
+repo_map: [tms-api, load-board, carrier-portal, shipper-portal, notifications, documents,
+  rating-engine, invoicing, compliance, integrations-edi]
+expect:
+  min_acceptance_criteria: 3
+  must_mention: [["2 hours", "2-hour", "two hours", "120 minutes"], expire, ["load board", "load-board"]]
+  components: [carrier-portal, load-board]
+reference:
+  spec:
+    title: Tender expiry after 2 hours
+    summary: A carrier has 2 hours to accept or decline a tender; unanswered tenders expire and the load returns to the load board; the owning broker is notified on decline or expiry.
+    components: [tms-api, carrier-portal, load-board, notifications]
+    acceptance_criteria:
+      - {id: AC-1, given: "a load tendered to carrier C at 10:00", when: "C accepts at 11:30", then: "the load status is covered and the tender status is accepted"}
+      - {id: AC-2, given: "a load tendered to carrier C at 10:00", when: "it is 12:00 and C has not responded", then: "the tender status is expired and the load is listed on the load board again"}
+      - {id: AC-3, given: "an expired or declined tender", when: "its status changes", then: "the broker who owns the load receives one notification naming the load and the carrier"}
+      - {id: AC-4, given: "an expired tender", when: "carrier C tries to accept it", then: "the portal shows 'tender expired' and the load is not assigned to C"}

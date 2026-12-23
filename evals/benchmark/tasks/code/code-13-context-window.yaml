@@ -1,0 +1,105 @@
+id: code-13-context-window
+category: code
+kind: multi-file
+title: Do not route a step to a model whose context window is too small
+source: src/adlc/model/autorouter/router.py (COMFORTABLE_WINDOW_FRACTION) and tiers.py
+instruction: |
+  The router in adlc_mini/router.py can pick a model whose context window is smaller than the
+  request. Change it so that:
+  - an endpoint is a candidate only if `est_input_tokens + est_output_tokens` is at most
+    `COMFORTABLE_WINDOW_FRACTION` (0.6) of its `context_window`;
+  - when endpoints at or above the minimum tier exist but none has a big enough window, raise a
+    new `ContextTooLargeError` (defined in adlc_mini/errors.py as a subclass of `NoRouteError`)
+    whose message includes the requested token total;
+  - when no endpoint meets the minimum tier at all, keep raising plain `NoRouteError`.
+  Among candidates the cheapest (by `price_in + price_out`) still wins.
+files:
+  adlc_mini/__init__.py: ""
+  adlc_mini/errors.py: |
+    class NoRouteError(RuntimeError):
+        """No endpoint can serve the request."""
+  adlc_mini/endpoints.py: |
+    from dataclasses import dataclass
+
+
+    @dataclass
+    class Endpoint:
+        id: str
+        tier: int  # 0 small, 1 medium, 2 large
+        price_in: float
+        price_out: float
+        context_window: int
+  adlc_mini/router.py: |
+    from adlc_mini.endpoints import Endpoint
+    from adlc_mini.errors import NoRouteError
+
+    COMFORTABLE_WINDOW_FRACTION = 0.6
+
+
+    def route(endpoints: list[Endpoint], min_tier: int, est_input_tokens: int,
+              est_output_tokens: int) -> Endpoint:
+        cands = [e for e in endpoints if e.tier >= min_tier]
+        if not cands:
+            raise NoRouteError(f"no endpoint at tier >= {min_tier}")
+        return min(cands, key=lambda e: e.price_in + e.price_out)
+tests:
+  tests/test_router.py: |
+    import pytest
+
+    from adlc_mini.endpoints import Endpoint
+    from adlc_mini.errors import ContextTooLargeError, NoRouteError
+    from adlc_mini.router import route
+
+    EPS = [
+        Endpoint("small", 0, 0.05, 0.1, 32_000),
+        Endpoint("medium", 1, 0.2, 0.6, 128_000),
+        Endpoint("large", 2, 0.6, 1.8, 200_000),
+    ]
+
+
+    def test_cheapest_that_fits():
+        assert route(EPS, 0, 10_000, 2_000).id == "small"
+        assert route(EPS, 0, 18_000, 2_000).id == "medium"  # 20k > 0.6 * 32k
+
+
+    def test_boundary_inclusive():
+        assert route(EPS, 0, 19_000, 200).id == "small"  # 19,200 == 0.6 * 32,000
+
+
+    def test_too_large():
+        with pytest.raises(ContextTooLargeError) as e:
+            route(EPS, 1, 150_000, 10_000)
+        assert "160000" in str(e.value).replace(",", "")
+        assert issubclass(ContextTooLargeError, NoRouteError)
+
+
+    def test_no_tier_is_plain_no_route():
+        with pytest.raises(NoRouteError) as e:
+            route(EPS[:2], 2, 10, 10)
+        assert not isinstance(e.value, ContextTooLargeError)
+reference:
+  files:
+    adlc_mini/errors.py: |
+      class NoRouteError(RuntimeError):
+          """No endpoint can serve the request."""
+
+
+      class ContextTooLargeError(NoRouteError):
+          """Endpoints exist at the tier, but none has a big enough context window."""
+    adlc_mini/router.py: |
+      from adlc_mini.endpoints import Endpoint
+      from adlc_mini.errors import ContextTooLargeError, NoRouteError
+
+      COMFORTABLE_WINDOW_FRACTION = 0.6
+
+
+      def route(endpoints: list[Endpoint], min_tier: int, est_input_tokens: int,
+                est_output_tokens: int) -> Endpoint:
+          cands = [e for e in endpoints if e.tier >= min_tier]
+          if not cands:
+              raise NoRouteError(f"no endpoint at tier >= {min_tier}")
+          need = est_input_tokens + est_output_tokens
+          fits = [e for e in cands if need <= COMFORTABLE_WINDOW_FRACTION * e.context_window]
+          if not fits:
+              raise ContextTooLargeError(f"request needs {need} tokens; no endpoint fits")
+          return min(fits, key=lambda e: e.price_in + e.price_out)

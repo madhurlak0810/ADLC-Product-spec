@@ -1,0 +1,95 @@
+id: code-07-rating-decimal
+category: code
+kind: single-file
+title: Rate model calls in Decimal credits, rounded up per call
+source: src/adlc/control/billing/rating.py (CreditFormula.rate_model_call)
+instruction: |
+  Billing found float drift in credit totals. Change `rate_call` in adlc_mini/rating.py to
+  return a `decimal.Decimal`, computed without floats:
+  - weighted = (tokens_in - cached) + cached * (1 - CACHE_DISCOUNT) + tokens_out * OUTPUT_WEIGHT
+  - credits = weighted / 1000 * CREDITS_PER_1K * TIER_MULTIPLIER[tier]
+  - round UP to 2 decimal places (0.001 becomes 0.01; 0 stays 0.00).
+  Keep the constants' values but make them Decimals. Raise ValueError for an unknown tier, any
+  negative count, or `cached > tokens_in`. `rate_total(calls)` sums `rate_call(**c)` over a list
+  of dicts and returns a Decimal.
+files:
+  adlc_mini/__init__.py: ""
+  adlc_mini/rating.py: |
+    """Credit rating for model calls. Constants are placeholders from the spec sheet."""
+
+    CREDITS_PER_1K = 1.0
+    CACHE_DISCOUNT = 0.9
+    OUTPUT_WEIGHT = 3.0
+    TIER_MULTIPLIER = {"small": 0.25, "medium": 1.0, "large": 3.0}
+
+
+    def rate_call(tokens_in: int, cached: int, tokens_out: int, tier: str) -> float:
+        weighted = (tokens_in - cached) + cached * (1 - CACHE_DISCOUNT) + tokens_out * OUTPUT_WEIGHT
+        return round(weighted / 1000 * CREDITS_PER_1K * TIER_MULTIPLIER[tier], 2)
+
+
+    def rate_total(calls: list[dict]) -> float:
+        return sum(rate_call(**c) for c in calls)
+tests:
+  tests/test_rating.py: |
+    from decimal import Decimal
+
+    import pytest
+
+    from adlc_mini.rating import rate_call, rate_total
+
+
+    def test_exact():
+        # 1000 uncached + 1000 cached*0.1 + 100 out*3 = 1400 -> 1.4 * 1.0
+        assert rate_call(2000, 1000, 100, "medium") == Decimal("1.40")
+        assert isinstance(rate_call(2000, 1000, 100, "medium"), Decimal)
+
+
+    def test_rounds_up():
+        assert rate_call(1, 0, 0, "medium") == Decimal("0.01")
+        assert rate_call(0, 0, 0, "small") == Decimal("0.00")
+        # 3000 in * 0.25 = 0.75 exactly; 3001 -> 0.75025 -> 0.76
+        assert rate_call(3001, 0, 0, "small") == Decimal("0.76")
+
+
+    def test_total_has_no_drift():
+        calls = [{"tokens_in": 100, "cached": 0, "tokens_out": 0, "tier": "medium"}] * 10
+        assert rate_total(calls) == Decimal("1.00")
+
+
+    @pytest.mark.parametrize("args", [
+        (10, 0, 0, "huge"), (-1, 0, 0, "small"), (10, 11, 0, "small"), (10, 0, -5, "small"),
+    ])
+    def test_rejects(args):
+        with pytest.raises(ValueError):
+            rate_call(*args)
+reference:
+  files:
+    adlc_mini/rating.py: |
+      """Credit rating for model calls. Constants are placeholders from the spec sheet."""
+
+      from decimal import ROUND_CEILING, Decimal
+
+      CREDITS_PER_1K = Decimal("1.0")
+      CACHE_DISCOUNT = Decimal("0.9")
+      OUTPUT_WEIGHT = Decimal("3.0")
+      TIER_MULTIPLIER = {"small": Decimal("0.25"), "medium": Decimal("1.0"), "large": Decimal("3.0")}
+      _CENT = Decimal("0.01")
+
+
+      def rate_call(tokens_in: int, cached: int, tokens_out: int, tier: str) -> Decimal:
+          if tier not in TIER_MULTIPLIER:
+              raise ValueError(f"unknown tier {tier!r}")
+          if min(tokens_in, cached, tokens_out) < 0 or cached > tokens_in:
+              raise ValueError("bad token counts")
+          weighted = (
+              Decimal(tokens_in - cached)
+              + Decimal(cached) * (1 - CACHE_DISCOUNT)
+              + Decimal(tokens_out) * OUTPUT_WEIGHT
+          )
+          credits = weighted / 1000 * CREDITS_PER_1K * TIER_MULTIPLIER[tier]
+          return credits.quantize(_CENT, rounding=ROUND_CEILING)
+
+
+      def rate_total(calls: list[dict]) -> Decimal:
+          return sum((rate_call(**c) for c in calls), Decimal("0.00"))

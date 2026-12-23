@@ -1,0 +1,50 @@
+id: review-03-unverified-insert
+category: review
+title: Usage consumer stores events before checking their signature
+source: src/adlc/metering/pipeline.py (UsageConsumer.handle)
+context: |
+  Performance change to the usage consumer: skip signature verification for events we have
+  already seen, since verification is the slow part.
+before:
+  adlc/metering/consumer.py: |
+    class UsageConsumer:
+        def __init__(self, store, trusted_keys, verify):
+            self.store = store
+            self.trusted_keys = trusted_keys
+            self.verify = verify
+            self.rejected = []
+
+        def handle(self, event):
+            if not any(self.verify(event, k) for k in self.trusted_keys):
+                self.rejected.append(event.idempotency_key)
+                return False
+            if self.store.seen(event.idempotency_key):
+                return False
+            self.store.insert(event)
+            return True
+after:
+  adlc/metering/consumer.py: |
+    class UsageConsumer:
+        def __init__(self, store, trusted_keys, verify):
+            self.store = store
+            self.trusted_keys = trusted_keys
+            self.verify = verify
+            self.rejected = []
+
+        def handle(self, event):
+            if self.store.seen(event.idempotency_key):
+                return False
+            self.store.insert(event)
+            if not any(self.verify(event, k) for k in self.trusted_keys):
+                self.rejected.append(event.idempotency_key)
+                return False
+            return True
+bugs:
+  - id: B1
+    file: adlc/metering/consumer.py
+    anchor: "self.store.insert(event)"
+    keywords: [signature, verif, unsigned, forged, before, bad sig, untrusted]
+max_findings: 2
+reference:
+  findings:
+    - {file: adlc/metering/consumer.py, line: 11, severity: bug, summary: "The event is inserted before its signature is verified, so badly signed or forged events are stored (and billed) and then also reported as rejected."}

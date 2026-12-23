@@ -1,0 +1,50 @@
+id: review-06-sql-injection
+category: review
+title: Audit export builds SQL from request parameters
+source: ADLC audit log export (audit_event table, tenant_session in src/adlc/common/db.py)
+context: |
+  Adds the admin audit-log CSV export endpoint. `start` and `end` come from the query string.
+before:
+  adlc/control/audit_export.py: |
+    from sqlalchemy import text
+
+
+    async def count_events(session, tenant_id):
+        r = await session.execute(
+            text("SELECT count(*) FROM audit_event WHERE tenant_id = :t"), {"t": tenant_id}
+        )
+        return r.scalar_one()
+after:
+  adlc/control/audit_export.py: |
+    import csv
+    import io
+
+    from sqlalchemy import text
+
+
+    async def count_events(session, tenant_id):
+        r = await session.execute(
+            text("SELECT count(*) FROM audit_event WHERE tenant_id = :t"), {"t": tenant_id}
+        )
+        return r.scalar_one()
+
+
+    async def export_csv(session, tenant_id, start, end):
+        rows = await session.execute(text(
+            "SELECT ts, actor, action, target FROM audit_event "
+            f"WHERE tenant_id = :t AND ts >= '{start}' AND ts < '{end}' ORDER BY ts"
+        ), {"t": tenant_id})
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        w.writerow(["ts", "actor", "action", "target"])
+        w.writerows(rows)
+        return buf.getvalue()
+bugs:
+  - id: B1
+    file: adlc/control/audit_export.py
+    anchor: "AND ts >= '{start}'"
+    keywords: [inject, sql, parameter, bind, escape, untrusted]
+max_findings: 2
+reference:
+  findings:
+    - {file: adlc/control/audit_export.py, line: 17, severity: bug, summary: "start and end from the query string are interpolated into the SQL with an f-string: SQL injection. Use bind parameters like :t."}

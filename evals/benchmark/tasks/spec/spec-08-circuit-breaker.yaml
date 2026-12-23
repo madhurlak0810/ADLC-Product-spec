@@ -1,0 +1,25 @@
+id: spec-08-circuit-breaker
+category: spec
+title: Stop routing to a failing provider
+source: ADLC autorouter circuit breaker (model/autorouter/circuit_breaker.py)
+requirement: |
+  When a provider starts failing, keep sending traffic to healthy ones. Open the breaker for an
+  endpoint when at least 25% of its last minute of calls failed (with at least 20 calls), keep it
+  open for 30 seconds, then let a probe through. Operators need to see which breakers are open.
+repo_map: [edge, identity, skill_registry, basekit, billing, orchestrator, skills_engine, runners,
+  context_store, gateway, autorouter, adapters, metering, observability, web-console, notifications]
+expect:
+  min_acceptance_criteria: 4
+  must_mention: [["25%", "0.25"], ["20 calls", "20 requests", "at least 20"], ["30 seconds", "30 s", "30s", "30-second"], probe]
+  components: [autorouter, observability]
+reference:
+  spec:
+    title: Per-endpoint circuit breaker
+    summary: Open an endpoint's breaker at 25% errors over the last minute with at least 20 calls, hold it 30 seconds, then allow a probe; expose open breakers to operators.
+    components: [autorouter, gateway, observability]
+    acceptance_criteria:
+      - {id: AC-1, given: "an endpoint with 20 calls in the last minute of which 5 failed", when: "the next result is recorded", then: "the breaker for that endpoint is open"}
+      - {id: AC-2, given: "an endpoint with 19 calls of which 10 failed", when: "is_open is checked", then: "it returns false because fewer than 20 calls were made"}
+      - {id: AC-3, given: "an open breaker", when: "a step is routed within 30 seconds", then: "the endpoint is excluded from the candidates"}
+      - {id: AC-4, given: "a breaker opened 30 seconds ago", when: "a step is routed", then: "one probe call is sent to the endpoint and its result decides whether the breaker closes"}
+      - {id: AC-5, given: "any open breaker", when: "an operator reads the metrics endpoint", then: "gauge circuit_open{endpoint=...} equals 1 for that endpoint"}

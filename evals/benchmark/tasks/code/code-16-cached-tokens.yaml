@@ -1,0 +1,106 @@
+id: code-16-cached-tokens
+category: code
+kind: multi-file
+title: Carry cached tokens through usage events into rating
+source: src/adlc/common/events.py (TokenCounts) and src/adlc/control/billing/rating.py
+instruction: |
+  Usage events do not record cached input tokens, so tenants are charged full price for
+  prefix-cache hits. Change:
+  - adlc_mini/events.py: `TokenCounts` gets `cached: int = 0`. `TokenCounts.__post_init__`
+    raises ValueError if any count is negative or `cached > tokens_in`. `to_dict()` includes
+    `"cached"`, and `from_dict()` reads it, defaulting to 0 for old events without it.
+  - adlc_mini/rating.py: `credits(t)` charges cached tokens at `(1 - CACHE_DISCOUNT)` of the
+    input rate: `((t.tokens_in - t.cached) + t.cached * (1 - CACHE_DISCOUNT) +
+    t.tokens_out * OUTPUT_WEIGHT) / 1000`.
+files:
+  adlc_mini/__init__.py: ""
+  adlc_mini/events.py: |
+    from dataclasses import dataclass
+
+
+    @dataclass(frozen=True)
+    class TokenCounts:
+        tokens_in: int
+        tokens_out: int
+
+        def to_dict(self) -> dict:
+            return {"in": self.tokens_in, "out": self.tokens_out}
+
+        @classmethod
+        def from_dict(cls, d: dict) -> "TokenCounts":
+            return cls(d["in"], d["out"])
+  adlc_mini/rating.py: |
+    from adlc_mini.events import TokenCounts
+
+    CACHE_DISCOUNT = 0.9
+    OUTPUT_WEIGHT = 3.0
+
+
+    def credits(t: TokenCounts) -> float:
+        return (t.tokens_in + t.tokens_out * OUTPUT_WEIGHT) / 1000
+tests:
+  tests/test_cached.py: |
+    import pytest
+
+    from adlc_mini.events import TokenCounts
+    from adlc_mini.rating import credits
+
+
+    def test_round_trip():
+        t = TokenCounts(1000, 50, cached=600)
+        assert TokenCounts.from_dict(t.to_dict()) == t
+        assert t.to_dict()["cached"] == 600
+
+
+    def test_old_events_default_to_zero():
+        assert TokenCounts.from_dict({"in": 10, "out": 2}).cached == 0
+
+
+    def test_validation():
+        with pytest.raises(ValueError):
+            TokenCounts(10, 0, cached=11)
+        with pytest.raises(ValueError):
+            TokenCounts(-1, 0)
+        with pytest.raises(ValueError):
+            TokenCounts(1, -1)
+
+
+    def test_discount():
+        assert credits(TokenCounts(1000, 0, cached=0)) == pytest.approx(1.0)
+        assert credits(TokenCounts(1000, 0, cached=1000)) == pytest.approx(0.1)
+        assert credits(TokenCounts(2000, 100, cached=1000)) == pytest.approx(1.4)
+reference:
+  files:
+    adlc_mini/events.py: |
+      from dataclasses import dataclass
+
+
+      @dataclass(frozen=True)
+      class TokenCounts:
+          tokens_in: int
+          tokens_out: int
+          cached: int = 0
+
+          def __post_init__(self) -> None:
+              if min(self.tokens_in, self.tokens_out, self.cached) < 0:
+                  raise ValueError("token counts must be non-negative")
+              if self.cached > self.tokens_in:
+                  raise ValueError("cached tokens cannot exceed input tokens")
+
+          def to_dict(self) -> dict:
+              return {"in": self.tokens_in, "out": self.tokens_out, "cached": self.cached}
+
+          @classmethod
+          def from_dict(cls, d: dict) -> "TokenCounts":
+              return cls(d["in"], d["out"], d.get("cached", 0))
+    adlc_mini/rating.py: |
+      from adlc_mini.events import TokenCounts
+
+      CACHE_DISCOUNT = 0.9
+      OUTPUT_WEIGHT = 3.0
+
+
+      def credits(t: TokenCounts) -> float:
+          uncached = t.tokens_in - t.cached
+          weighted = uncached + t.cached * (1 - CACHE_DISCOUNT) + t.tokens_out * OUTPUT_WEIGHT
+          return weighted / 1000

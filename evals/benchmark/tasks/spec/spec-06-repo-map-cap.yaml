@@ -1,0 +1,25 @@
+id: spec-06-repo-map-cap
+category: spec
+title: Cap the repo map so large monorepos fit the context budget
+source: ADLC context store repo map (execution/context_store/repo_map.py) and context assembly order
+requirement: |
+  On large monorepos the repo map alone exceeds the skill's context budget and the step fails.
+  Rank files by relevance to the step (files named in the requirement first, then files that
+  import them), and cut the map to whatever budget is left after the fixed sections. Never trim
+  the cached prefix, the skill instructions or the step input.
+repo_map: [edge, identity, skill_registry, basekit, billing, orchestrator, skills_engine, runners,
+  context_store, gateway, autorouter, adapters, metering, observability, web-console, notifications]
+expect:
+  min_acceptance_criteria: 3
+  must_mention: [budget, prefix, ["rank", "relevance", "order"]]
+  components: [context_store, skills_engine]
+reference:
+  spec:
+    title: Budget-capped, ranked repo map
+    summary: Rank repo map entries by relevance to the step and cut the map to the budget left after the fixed sections, never trimming the prefix, skill instructions or step input.
+    components: [context_store, skills_engine]
+    acceptance_criteria:
+      - {id: AC-1, given: "a repo whose full map is 40,000 tokens and 3,000 tokens of budget left after fixed sections", when: "context is assembled", then: "the repo map section is at most 3,000 tokens"}
+      - {id: AC-2, given: "a requirement that names billing/rating.py", when: "the map is cut", then: "billing/rating.py is the first entry and files importing it rank before unrelated files"}
+      - {id: AC-3, given: "any budget", when: "context is assembled", then: "the prefix, skill instructions and step input are byte-identical to their untrimmed versions"}
+      - {id: AC-4, given: "fixed sections that alone exceed the budget", when: "context is assembled", then: "BudgetExceededError is raised naming the token count needed"}

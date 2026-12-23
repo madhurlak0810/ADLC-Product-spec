@@ -1,0 +1,96 @@
+id: code-11-retry-backoff
+category: code
+kind: single-file
+title: Retry with capped exponential backoff and full jitter
+source: src/adlc/model/gateway/service.py (gateway retries) and the Stripe sync retry
+instruction: |
+  Implement `retry(fn, *, attempts, is_retryable, sleep, rng, base=0.5, cap=8.0)` in
+  adlc_mini/retry.py:
+  - call `fn()` up to `attempts` times and return its first successful result;
+  - if it raises an exception for which `is_retryable(exc)` is False, re-raise it at once;
+  - after a retryable failure on attempt i (0-based), call `sleep(d)` with
+    `d = rng.uniform(0, min(cap, base * 2 ** i))` before the next attempt — but never sleep
+    after the last attempt;
+  - when every attempt fails, re-raise the last exception;
+  - `attempts < 1` raises ValueError without calling `fn`.
+files:
+  adlc_mini/__init__.py: ""
+  adlc_mini/retry.py: |
+    """Retry helper shared by the gateway and the billing sync."""
+tests:
+  tests/test_retry.py: |
+    import random
+
+    import pytest
+
+    from adlc_mini.retry import retry
+
+
+    class Flaky:
+        def __init__(self, fails, exc=TimeoutError):
+            self.fails, self.exc, self.calls = fails, exc, 0
+
+        def __call__(self):
+            self.calls += 1
+            if self.calls <= self.fails:
+                raise self.exc("boom")
+            return "ok"
+
+
+    def run(fn, attempts=4, **kw):
+        sleeps = []
+        out = retry(fn, attempts=attempts, is_retryable=lambda e: isinstance(e, TimeoutError),
+                    sleep=sleeps.append, rng=random.Random(7), **kw)
+        return out, sleeps
+
+
+    def test_succeeds_after_retries():
+        f = Flaky(2)
+        out, sleeps = run(f)
+        assert out == "ok" and f.calls == 3 and len(sleeps) == 2
+
+
+    def test_delays_follow_full_jitter():
+        f = Flaky(3)
+        _, sleeps = run(f, base=1.0, cap=3.0)
+        r = random.Random(7)
+        assert sleeps == [r.uniform(0, 1.0), r.uniform(0, 2.0), r.uniform(0, 3.0)]
+
+
+    def test_gives_up_without_final_sleep():
+        f = Flaky(10)
+        sleeps = []
+        with pytest.raises(TimeoutError):
+            retry(f, attempts=3, is_retryable=lambda e: True, sleep=sleeps.append,
+                  rng=random.Random(1))
+        assert f.calls == 3 and len(sleeps) == 2
+
+
+    def test_non_retryable_raised_immediately():
+        f = Flaky(5, exc=KeyError)
+        with pytest.raises(KeyError):
+            run(f)
+        assert f.calls == 1
+
+
+    def test_attempts_validated():
+        f = Flaky(0)
+        with pytest.raises(ValueError):
+            run(f, attempts=0)
+        assert f.calls == 0
+reference:
+  files:
+    adlc_mini/retry.py: |
+      """Retry helper shared by the gateway and the billing sync."""
+
+
+      def retry(fn, *, attempts, is_retryable, sleep, rng, base=0.5, cap=8.0):
+          if attempts < 1:
+              raise ValueError("attempts must be at least 1")
+          for i in range(attempts):
+              try:
+                  return fn()
+              except Exception as e:
+                  if not is_retryable(e) or i == attempts - 1:
+                      raise
+                  sleep(rng.uniform(0, min(cap, base * 2**i)))

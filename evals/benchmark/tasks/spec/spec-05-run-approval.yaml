@@ -1,0 +1,26 @@
+id: spec-05-run-approval
+category: spec
+title: Human approval before a run deploys
+source: ADLC orchestrator approval signal (execution/orchestrator/workflow.py)
+requirement: |
+  Before a run applies changes to a customer's repository, a person with the approver role must
+  approve it in the console. If nobody approves within 72 hours the run is cancelled. Rejections
+  need a reason, which is shown to the run's author.
+repo_map: [edge, identity, skill_registry, basekit, billing, orchestrator, skills_engine, runners,
+  context_store, gateway, autorouter, adapters, metering, observability, web-console, notifications]
+expect:
+  min_acceptance_criteria: 4
+  must_mention: [approver, ["72 hours", "72-hour", "72h", "72 h"], reason]
+  components: [orchestrator, web-console]
+reference:
+  spec:
+    title: Approval gate before applying changes
+    summary: Runs pause before applying repository changes until a user with the approver role approves; no decision in 72 hours cancels the run; rejections carry a reason shown to the author.
+    components: [orchestrator, web-console, identity, notifications]
+    acceptance_criteria:
+      - {id: AC-1, given: "a run that reached the apply step", when: "the step starts", then: "the workflow waits on the approval signal and the run status is awaiting_approval"}
+      - {id: AC-2, given: "a run awaiting approval", when: "a user with the approver role approves", then: "the workflow resumes and the apply step runs"}
+      - {id: AC-3, given: "a run awaiting approval", when: "a user without the approver role tries to approve", then: "the console returns 403 and the run stays awaiting_approval"}
+      - {id: AC-4, given: "a run awaiting approval", when: "72 hours pass with no decision", then: "the run status becomes cancelled and no changes are applied"}
+      - {id: AC-5, given: "a run awaiting approval", when: "an approver rejects it without a reason", then: "the rejection is refused with a validation error naming the reason field"}
+      - {id: AC-6, given: "a rejected run", when: "the author opens it", then: "the rejection reason and the approver's name are displayed"}

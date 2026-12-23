@@ -1,0 +1,24 @@
+id: spec-10-stripe-retry
+category: spec
+title: Reliable nightly usage push to Stripe
+source: ADLC billing Stripe sync (control/billing/stripe_sync.py)
+requirement: |
+  Every night we push each tenant's rated credits to Stripe as metered usage. If Stripe is down
+  or rate-limits us, retry with backoff for up to 6 hours. A retry must never double-report
+  usage. If a tenant still fails after 6 hours, alert finance with the tenant id.
+repo_map: [edge, identity, skill_registry, basekit, billing, orchestrator, skills_engine, runners,
+  context_store, gateway, autorouter, adapters, metering, observability, web-console, notifications]
+expect:
+  min_acceptance_criteria: 3
+  must_mention: [stripe, ["6 hours", "6-hour", "six hours", "6h"], ["double", "duplicate", "idempotency"], finance]
+  components: [billing]
+reference:
+  spec:
+    title: Retrying, idempotent Stripe usage push
+    summary: The nightly push retries Stripe failures with backoff for up to 6 hours using idempotency keys so usage is never double-reported, and alerts finance about tenants that still fail.
+    components: [billing, orchestrator, notifications]
+    acceptance_criteria:
+      - {id: AC-1, given: "Stripe returns 429 for tenant t_1", when: "the nightly push runs", then: "the push is retried with exponential backoff and succeeds once Stripe returns 200"}
+      - {id: AC-2, given: "a push that timed out after Stripe recorded it", when: "it is retried", then: "the same idempotency key is sent and Stripe shows one usage record, not a double one"}
+      - {id: AC-3, given: "tenant t_2 failing for 6 hours", when: "the retry window ends", then: "one alert is sent to the finance channel containing t_2"}
+      - {id: AC-4, given: "one tenant failing", when: "the push runs", then: "every other tenant's usage is pushed on schedule"}

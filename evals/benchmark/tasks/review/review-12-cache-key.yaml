@@ -1,0 +1,50 @@
+id: review-12-cache-key
+category: review
+title: Retrieval cache shares results across tenants and serves stale entries
+source: src/adlc/execution/context_store/store.py (tag-scoped retrieval)
+context: |
+  Adds a small in-process cache in front of context-store retrieval. Entries live for
+  TTL_S seconds. Retrieval results contain a tenant's private specs and lessons.
+before:
+  adlc/context_store/cached.py: |
+    class Retriever:
+        def __init__(self, store):
+            self.store = store
+
+        def search(self, tenant_id, tags, query, top_k=6):
+            return self.store.search(tenant_id=tenant_id, tags=tags, query=query, top_k=top_k)
+after:
+  adlc/context_store/cached.py: |
+    import time
+
+    TTL_S = 300
+
+
+    class Retriever:
+        def __init__(self, store, clock=time.monotonic):
+            self.store = store
+            self.clock = clock
+            self._cache = {}
+
+        def search(self, tenant_id, tags, query, top_k=6):
+            key = (tuple(sorted(tags)), query, top_k)
+            hit = self._cache.get(key)
+            if hit and self.clock() - hit[0] > TTL_S:
+                return hit[1]
+            docs = self.store.search(tenant_id=tenant_id, tags=tags, query=query, top_k=top_k)
+            self._cache[key] = (self.clock(), docs)
+            return docs
+bugs:
+  - id: B1
+    file: adlc/context_store/cached.py
+    anchor: "key = (tuple(sorted(tags)), query, top_k)"
+    keywords: [tenant, cross-tenant, leak, isolation, another, other]
+  - id: B2
+    file: adlc/context_store/cached.py
+    anchor: "self.clock() - hit[0] > TTL_S"
+    keywords: [stale, expired, ttl, inverted, "<", reversed, wrong direction, older]
+max_findings: 3
+reference:
+  findings:
+    - {file: adlc/context_store/cached.py, line: 13, severity: bug, summary: "The cache key omits tenant_id, so one tenant's private retrieval results are served to another tenant with the same tags and query (isolation leak)."}
+    - {file: adlc/context_store/cached.py, line: 15, severity: bug, summary: "TTL check is inverted: it returns entries only once they are older than TTL_S (stale) and re-fetches fresh ones; should be < TTL_S."}

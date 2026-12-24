@@ -11,6 +11,7 @@ from pydantic import BaseModel
 
 from adlc.common.config import get_settings
 from adlc.common.events import EventSigner, InMemorySink
+from adlc.common.secrets import load_usage_signing_key
 from adlc.model.adapters.base import ChatRequest, OpenAICompatibleAdapter
 from adlc.model.autorouter.router import Autorouter, NoRouteError, RouteRequest, StaticPassRates
 from adlc.model.gateway.registry import EndpointRegistry, PolicyStore
@@ -19,7 +20,7 @@ from adlc.model.tiers import Tier
 
 app = FastAPI(title="ADLC model gateway")
 
-_settings = get_settings()
+_settings = get_settings()  # stops start-up with a clear message if config is missing
 _registry = EndpointRegistry.default(_settings.self_hosted_base_url)
 _policies = PolicyStore()
 _adapter = OpenAICompatibleAdapter()
@@ -27,7 +28,7 @@ gateway = ModelGateway(
     router=Autorouter(StaticPassRates()),
     adapters={"hosted": _adapter, "byo": _adapter, "frontier": _adapter},
     sink=InMemorySink(),  # TODO: KafkaSink
-    signer=EventSigner.from_hex(_settings.usage_signing_key),
+    signer=EventSigner.from_hex(load_usage_signing_key(_settings).get_secret_value()),
 )
 
 

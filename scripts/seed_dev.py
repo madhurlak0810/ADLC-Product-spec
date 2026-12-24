@@ -18,7 +18,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
-import os
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -28,7 +27,7 @@ import httpx
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from adlc.common.config import get_settings
+from adlc.common.config import ConfigError, get_settings
 from adlc.common.db import create_engine, create_session_factory, tenant_session
 from adlc.common.tenancy import PlanTier, Role, TenantContext
 from adlc.control.basekit.compiler import compile_basekit, load_basekit
@@ -280,13 +279,17 @@ async def seed_endpoints(factory: async_sessionmaker[AsyncSession], base_url: st
 
 async def main() -> int:
     settings = get_settings()
-    if not settings.database_url:
-        print("DATABASE_URL is not set; run via `make seed` or copy .env.example to .env")
+    try:
+        settings.require(
+            "database_url", "object_store_url", "object_store_access_key", "object_store_secret_key"
+        )
+    except ConfigError as e:
+        print(e)
         return 2
     store = S3Store(
-        os.environ.get("OBJECT_STORE_URL", "http://localhost:9000"),
-        os.environ.get("MINIO_ROOT_USER", "adlc"),
-        os.environ.get("MINIO_ROOT_PASSWORD", "adlc-dev-secret"),
+        settings.object_store_url,
+        settings.object_store_access_key,
+        settings.object_store_secret_key.get_secret_value(),
     )
     engine = create_engine(settings.database_url)
     factory = create_session_factory(engine)

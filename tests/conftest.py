@@ -1,14 +1,20 @@
+from __future__ import annotations
+
 import os
 import secrets
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 from sqlalchemy import make_url
 
 from adlc.model.tiers import ModelEndpoint, Tier
+
+if TYPE_CHECKING:
+    from adlc.common.secrets import VaultSecrets
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -101,3 +107,78 @@ def pg() -> Iterator[PgUrls]:
         finally:
             with psycopg.connect(_libpq(server_url), autocommit=True) as conn:
                 conn.execute(f'DROP DATABASE IF EXISTS "{dbname}" WITH (FORCE)')
+
+
+# --- Vault ---------------------------------------------------------------------------------
+#
+# `vault` gives a VaultSecrets client on a real Vault with the `tenants/` and `platform/` KV v2
+# mounts in place:
+#   1. ADLC_TEST_VAULT_ADDR (+ ADLC_TEST_VAULT_TOKEN, default `dev`), which `make test` sets to
+#      the compose Vault when it is running, or else
+#   2. a hashicorp/vault dev-mode container started with testcontainers (needs Docker).
+# With neither, Vault tests are skipped, unless ADLC_REQUIRE_VAULT=1 (as in CI).
+
+VAULT_IMAGE = "hashicorp/vault:1.21.4"  # same tag as docker-compose.yml
+
+
+@contextmanager
+def _vault_server() -> Iterator[tuple[str, str]]:
+    if addr := os.environ.get("ADLC_TEST_VAULT_ADDR"):
+        yield addr, os.environ.get("ADLC_TEST_VAULT_TOKEN", "dev")
+        return
+    token = secrets.token_hex(16)
+    try:
+        from testcontainers.core.container import DockerContainer
+
+        container = (
+            DockerContainer(VAULT_IMAGE)
+            .with_env("VAULT_DEV_ROOT_TOKEN_ID", token)
+            .with_exposed_ports(8200)
+            .with_kwargs(cap_add=["IPC_LOCK"])
+        )
+        container.start()
+    except Exception as exc:  # noqa: BLE001 - no testcontainers, or no Docker daemon
+        message = f"no Vault for Vault tests (set ADLC_TEST_VAULT_ADDR or run Docker): {exc}"
+        if os.environ.get("ADLC_REQUIRE_VAULT") == "1":
+            pytest.fail(message, pytrace=False)
+        pytest.skip(message)
+    try:
+        host, port = container.get_container_host_ip(), container.get_exposed_port(8200)
+        yield f"http://{host}:{port}", token
+    finally:
+        container.stop()
+
+
+def _ensure_kv_mounts(addr: str, token: str, mounts: tuple[str, ...]) -> None:
+    import time
+
+    import httpx
+
+    with httpx.Client(base_url=addr, headers={"X-Vault-Token": token}, timeout=5) as http:
+        deadline = time.monotonic() + 30
+        while True:  # a fresh container takes a moment to come up
+            try:
+                if http.get("/v1/sys/health").status_code == 200:
+                    break
+            except httpx.HTTPError:
+                pass
+            if time.monotonic() > deadline:
+                pytest.fail(f"Vault at {addr} did not become ready", pytrace=False)
+            time.sleep(0.5)
+        existing = http.get("/v1/sys/mounts").raise_for_status().json()
+        existing = existing.get("data", existing)
+        for m in mounts:
+            if f"{m}/" not in existing:
+                http.post(
+                    f"/v1/sys/mounts/{m}", json={"type": "kv", "options": {"version": "2"}}
+                ).raise_for_status()
+
+
+@pytest.fixture(scope="session")
+def vault() -> Iterator[VaultSecrets]:
+    from adlc.common.secrets import VaultSecrets
+
+    with _vault_server() as (addr, token):
+        _ensure_kv_mounts(addr, token, ("tenants", "platform"))
+        with VaultSecrets(addr, token=token) as client:
+            yield client

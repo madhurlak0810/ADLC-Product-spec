@@ -8,8 +8,10 @@ from datetime import UTC, datetime
 from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel
 
+from adlc.common.config import get_settings
 from adlc.edge.budget import BudgetCaps, BudgetGuard, InMemoryCounter
 
+_settings = get_settings()  # stops start-up with a clear message if config is missing
 app = FastAPI(title="ADLC API edge")
 guard = BudgetGuard(InMemoryCounter())  # TODO: RedisCounter(settings.redis_url)
 

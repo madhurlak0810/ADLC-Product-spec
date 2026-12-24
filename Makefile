@@ -1,4 +1,4 @@
-.PHONY: install deps dev dev-reset seed migrate migrate-new test lint format format-check typecheck \
+.PHONY: install deps dev dev-reset seed secret-scan migrate migrate-new test lint format format-check typecheck \
 	ci run-edge run-gateway compile-basekit \
 	benchmark benchmark-validate benchmark-dry-run benchmark-report
 
@@ -30,6 +30,13 @@ dev-reset:
 seed:
 	PYTHONPATH=src python scripts/seed_dev.py
 
+# Fails if any configured secret (from .env / the environment) appears in the given logs.
+#   make run-gateway 2>&1 | tee gateway.log   (exercise it, stop it)   then:
+#   make secret-scan LOGS='gateway.log edge.log'
+secret-scan:
+	@test -n "$(LOGS)" || { echo "usage: make secret-scan LOGS='a.log b.log'"; exit 1; }
+	PYTHONPATH=src python scripts/check_secret_leaks.py $(LOGS)
+
 # Migrations run as the migration role, never the app role or the superuser.
 MIGRATION_DATABASE_URL ?= postgresql://adlc_migrator:adlc_migrator@localhost:5432/adlc
 export MIGRATION_DATABASE_URL
@@ -44,11 +51,18 @@ migrate-new:
 # Database tests use the compose Postgres when it is running (each run gets its own throwaway
 # database, so dev data is untouched), and otherwise start one with testcontainers.
 COMPOSE_PG_ADMIN_URL := postgresql://adlc:adlc@localhost:5432/postgres
+# Vault tests likewise use the compose Vault (dev root token `dev`) when it is running; each run
+# writes under its own tenant id and deletes what it wrote.
+COMPOSE_VAULT_ADDR := http://localhost:8200
 
 test:
-	@if [ -z "$$ADLC_TEST_ADMIN_URL" ] && command -v docker >/dev/null 2>&1 \
-		&& docker compose ps --status running --services 2>/dev/null | grep -qx postgres; then \
+	@running=$$(command -v docker >/dev/null 2>&1 \
+		&& docker compose ps --status running --services 2>/dev/null); \
+	if [ -z "$$ADLC_TEST_ADMIN_URL" ] && echo "$$running" | grep -qx postgres; then \
 		export ADLC_TEST_ADMIN_URL=$(COMPOSE_PG_ADMIN_URL); \
+	fi; \
+	if [ -z "$$ADLC_TEST_VAULT_ADDR" ] && echo "$$running" | grep -qx vault; then \
+		export ADLC_TEST_VAULT_ADDR=$(COMPOSE_VAULT_ADDR) ADLC_TEST_VAULT_TOKEN=dev; \
 	fi; \
 	python -m pytest -q
 

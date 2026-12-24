@@ -1,20 +1,21 @@
 """OpenTelemetry setup. Traces per step (skill, model, tier, tokens, router reason) go to
-Grafana; prompt and model traces go to Langfuse. Secrets never appear in spans."""
+Grafana; prompt and model traces go to Langfuse. Secrets never appear in spans: attributes go
+through adlc.common.redaction (credential-named keys and known secret values are masked)."""
 
 from __future__ import annotations
 
 import contextlib
 import logging
 
-log = logging.getLogger("adlc")
+from adlc.common.redaction import redact_attrs
 
-REDACTED_ATTRS = {"authorization", "api_key", "git_token"}
+log = logging.getLogger("adlc")
 
 
 @contextlib.contextmanager
 def step_span(name: str, **attrs):
     """Thin wrapper so services don't import OTel directly. TODO: opentelemetry-sdk exporter."""
-    safe = {k: v for k, v in attrs.items() if k.lower() not in REDACTED_ATTRS}
+    safe = redact_attrs(attrs)
     log.debug("span start %s %s", name, safe)
     try:
         yield safe

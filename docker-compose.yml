@@ -3,7 +3,7 @@
 # Every image is pinned to an exact tag so the stack is reproducible; bump them deliberately.
 #
 # Setup that has to exist before a service counts as ready (the Redpanda topic, the Vault KV
-# mount) is done idempotently inside its healthcheck. A service is only reported healthy once
+# mounts) is done idempotently inside its healthcheck. A service is only reported healthy once
 # that setup is in place, and the setup comes back by itself if the container restarts (Vault
 # dev mode keeps everything in memory).
 services:
@@ -96,8 +96,9 @@ services:
     cap_add: [IPC_LOCK]
     ports: ["8200:8200"]
     healthcheck:
-      # Enables the KV v2 mount for tenant secrets (`tenants/`) if it is missing.
-      test: ["CMD-SHELL", "vault secrets list -format=json | grep -q '\"tenants/\"' || vault secrets enable -path=tenants -version=2 kv"]
+      # Enables the KV v2 mounts for tenant secrets (`tenants/`) and platform secrets
+      # (`platform/`, e.g. the usage signing key outside dev) if they are missing.
+      test: ["CMD-SHELL", "(vault secrets list -format=json | grep -q '\"tenants/\"' || vault secrets enable -path=tenants -version=2 kv) && (vault secrets list -format=json | grep -q '\"platform/\"' || vault secrets enable -path=platform -version=2 kv)"]
       interval: 2s
       timeout: 5s
       retries: 30

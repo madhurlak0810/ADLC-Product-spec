@@ -46,13 +46,31 @@ What the stack gives you:
 | ClickHouse | 8123 | DDL from `infra/clickhouse/` |
 | Temporal | 7233 | namespace `default` (in its own databases) |
 | MinIO | 9000 | buckets `skills` and `artifacts`; credentials from `.env` |
-| Vault (dev mode, token `dev`) | 8200 | KV v2 mount `tenants/` for tenant secrets |
+| Vault (dev mode, token `dev`) | 8200 | KV v2 mounts `tenants/` (tenant secrets) and `platform/` |
 
 `scripts/seed_dev.py` (`make seed`) adds the demo tenant `t_dev` (the tenant the edge resolves
 every dev token to) with owner `u_dev`, a Base Kit version compiled from
 `examples/base-kit.yaml`, the `adlc-spec` skill published to the `skills` bucket, and the hosted
 model endpoints. Vault in dev mode keeps everything in memory, so its data is gone after a
-restart; the `tenants/` mount comes back by itself.
+restart; the KV mounts come back by themselves.
+
+### Settings and secrets
+
+- **Settings** (`src/adlc/common/config.py`) are read from the environment and `.env`, typed
+  with pydantic-settings. In dev everything has a local default or comes from `.env`. With
+  `ADLC_ENV=staging` or `prod`, a service stops at start-up with one message naming every
+  missing value (`DATABASE_URL`, `VAULT_ADDR` and Vault auth, `OBJECT_STORE_*`, and
+  `STRIPE_API_KEY` in prod). `.env.example` lists them all.
+- **Tenant secrets** (BYO model keys, Git tokens) go through `adlc.common.secrets.VaultSecrets`:
+  `put(tenant_id, name, value)` and `get(tenant_id, name)`, stored in Vault KV v2 at
+  `tenants/<tenant_id>/<name>`. Vault auth is a token (`VAULT_TOKEN`) or AppRole
+  (`VAULT_AUTH_METHOD=approle`, `VAULT_ROLE_ID`, `VAULT_SECRET_ID`).
+- **Usage signing key**: `USAGE_SIGNING_KEY` in dev only (empty means a throwaway key). Outside
+  dev it must be unset, and the gateway reads it from Vault at `platform/usage-signing-key`.
+- **Redaction**: secrets are `SecretStr`, URLs print with the password masked, and every secret
+  value the process loads is masked in log lines and span attributes
+  (`src/adlc/common/redaction.py`). To check a run, save its logs and run
+  `make secret-scan LOGS='gateway.log edge.log'`.
 
 ## Component map
 

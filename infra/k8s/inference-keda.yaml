@@ -1,41 +1,121 @@
-# Self-hosted pool: vLLM (or SGLang, decided by P0-02) on the GPU node pool,
-# scaled by KEDA on inference queue depth rather than CPU.
-apiVersion: apps/v1
-kind: Deployment
+# Autoscaling for the self-hosted pool (Deployments in inference-{small,medium,large}.yaml).
+# KEDA scales on the engine's own queue rather than CPU, which says nothing about GPU load.
+#
+# Two triggers per tier, and the higher one wins:
+#   - waiting:  requests queued in vLLM (vllm:num_requests_waiting). Any queue means the
+#               replicas are full; one replica per `threshold` queued requests is added.
+#   - running:  requests in the batch (vllm:num_requests_running), averaged over replicas.
+#               The target is 75% of --max-num-seqs (64), so a replica is added before the
+#               queue starts and TTFT climbs.
+# KEDA divides each query's value by the replica count (metricType AverageValue).
+#
+# Series are selected by `model_name`, which vLLM sets from --served-model-name, so no
+# relabelling is needed. If the engine becomes SGLang (decision record 0001), the metrics are
+# sglang:num_queue_reqs and sglang:num_running_reqs instead.
+#
+# No scale to zero: a cold start is minutes of weight loading (startupProbe allows up to 30).
+# Scale-down waits 10 minutes so a short lull does not throw away a warm prefix cache.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
 metadata:
-  name: inference-coder-medium
-  labels: {app: inference, tier: medium}
+  name: inference-small
+  labels: {app: inference, tier: small}
 spec:
-  replicas: 1
-  selector: {matchLabels: {app: inference, tier: medium}}
-  template:
-    metadata:
-      labels: {app: inference, tier: medium}
-    spec:
-      nodeSelector: {adlc.io/pool: gpu}
-      tolerations: [{key: nvidia.com/gpu, operator: Exists, effect: NoSchedule}]
-      containers:
-        - name: vllm
-          image: vllm/vllm-openai:latest
-          args:
-            - --model=TODO-P0-02-coding-model
-            - --enable-prefix-caching
-            - --max-num-seqs=64
-          ports: [{containerPort: 8000}]
-          resources:
-            limits: {nvidia.com/gpu: 1}
+  scaleTargetRef: {name: inference-small}
+  minReplicaCount: 1
+  maxReplicaCount: 4
+  pollingInterval: 15
+  cooldownPeriod: 600
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleUp:
+          stabilizationWindowSeconds: 0
+          policies: [{type: Pods, value: 2, periodSeconds: 60}]
+        scaleDown:
+          stabilizationWindowSeconds: 600
+          policies: [{type: Pods, value: 1, periodSeconds: 300}]
+  triggers:
+    - type: prometheus
+      name: waiting
+      metadata:
+        serverAddress: http://prometheus.monitoring:9090
+        query: sum(vllm:num_requests_waiting{model_name="small"}) or vector(0)
+        threshold: "4"
+        activationThreshold: "0"
+    - type: prometheus
+      name: running
+      metadata:
+        serverAddress: http://prometheus.monitoring:9090
+        query: sum(vllm:num_requests_running{model_name="small"}) or vector(0)
+        threshold: "48"
 ---
 apiVersion: keda.sh/v1alpha1
 kind: ScaledObject
 metadata:
-  name: inference-coder-medium
+  name: inference-medium
+  labels: {app: inference, tier: medium}
 spec:
-  scaleTargetRef: {name: inference-coder-medium}
+  scaleTargetRef: {name: inference-medium}
   minReplicaCount: 1
-  maxReplicaCount: 8
+  maxReplicaCount: 8   # Medium carries most traffic (autorouter default)
+  pollingInterval: 15
+  cooldownPeriod: 600
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleUp:
+          stabilizationWindowSeconds: 0
+          policies: [{type: Pods, value: 2, periodSeconds: 60}]
+        scaleDown:
+          stabilizationWindowSeconds: 600
+          policies: [{type: Pods, value: 1, periodSeconds: 300}]
   triggers:
     - type: prometheus
+      name: waiting
       metadata:
         serverAddress: http://prometheus.monitoring:9090
-        query: sum(vllm:num_requests_waiting{tier="medium"})
-        threshold: "8"
+        query: sum(vllm:num_requests_waiting{model_name="coder-medium"}) or vector(0)
+        threshold: "4"
+        activationThreshold: "0"
+    - type: prometheus
+      name: running
+      metadata:
+        serverAddress: http://prometheus.monitoring:9090
+        query: sum(vllm:num_requests_running{model_name="coder-medium"}) or vector(0)
+        threshold: "48"
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: inference-large
+  labels: {app: inference, tier: large}
+spec:
+  scaleTargetRef: {name: inference-large}
+  minReplicaCount: 1
+  maxReplicaCount: 4
+  pollingInterval: 15
+  cooldownPeriod: 600
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleUp:
+          stabilizationWindowSeconds: 0
+          policies: [{type: Pods, value: 2, periodSeconds: 60}]
+        scaleDown:
+          stabilizationWindowSeconds: 600
+          policies: [{type: Pods, value: 1, periodSeconds: 300}]
+  triggers:
+    - type: prometheus
+      name: waiting
+      metadata:
+        serverAddress: http://prometheus.monitoring:9090
+        query: sum(vllm:num_requests_waiting{model_name="coder-large"}) or vector(0)
+        threshold: "4"
+        activationThreshold: "0"
+    - type: prometheus
+      name: running
+      metadata:
+        serverAddress: http://prometheus.monitoring:9090
+        query: sum(vllm:num_requests_running{model_name="coder-large"}) or vector(0)
+        threshold: "48"

@@ -3,8 +3,13 @@ Base Kit `policies` block; health comes from the observability pipeline."""
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
+from adlc.common.config import Settings
 from adlc.model.autorouter.router import TenantModelPolicy
 from adlc.model.tiers import ModelEndpoint, Tier
+
+HOSTED_TIERS = (Tier.SMALL, Tier.MEDIUM, Tier.LARGE)
 
 
 class EndpointRegistry:
@@ -12,38 +17,51 @@ class EndpointRegistry:
         self._endpoints = endpoints
 
     @classmethod
-    def default(cls, self_hosted_base_url: str) -> EndpointRegistry:
-        # Placeholder catalogue; real models and prices are decided by the P0-02 benchmark.
+    def default(
+        cls,
+        self_hosted_base_url: str,
+        *,
+        tier_urls: Mapping[Tier, str] | None = None,
+        model_names: Mapping[str, str] | None = None,
+    ) -> EndpointRegistry:
+        """The platform's self-hosted tiers (infra/k8s/inference-{small,medium,large}.yaml).
+
+        Each tier goes to `tier_urls[tier]`, or else `self_hosted_base_url`. `model_names`
+        overrides the `model` sent for an endpoint id (dev against a hosted API).
+
+        context_window equals the engine's --max-model-len; tests/test_inference_manifests.py
+        keeps the two (and the served model names) in step. Prices are placeholders until the
+        P0-02 benchmark (decision record 0001) sets them from measured cost.
+        """
+        urls = tier_urls or {}
+        names = model_names or {}
+        specs = [
+            ("hosted/small", Tier.SMALL, 0.05, 0.10, 32_768),
+            ("hosted/coder-medium", Tier.MEDIUM, 0.20, 0.60, 65_536),
+            ("hosted/coder-large", Tier.LARGE, 0.60, 1.80, 131_072),
+        ]
         return cls(
             [
                 ModelEndpoint(
-                    "hosted/small",
+                    id,
                     "hosted",
-                    Tier.SMALL,
-                    0.05,
-                    0.10,
-                    32_000,
-                    base_url=self_hosted_base_url,
-                ),
-                ModelEndpoint(
-                    "hosted/coder-medium",
-                    "hosted",
-                    Tier.MEDIUM,
-                    0.20,
-                    0.60,
-                    128_000,
-                    base_url=self_hosted_base_url,
-                ),
-                ModelEndpoint(
-                    "hosted/coder-large",
-                    "hosted",
-                    Tier.LARGE,
-                    0.60,
-                    1.80,
-                    128_000,
-                    base_url=self_hosted_base_url,
-                ),
+                    tier,
+                    price_in,
+                    price_out,
+                    window,
+                    base_url=urls.get(tier) or self_hosted_base_url,
+                    served_model=names.get(id),
+                )
+                for id, tier, price_in, price_out, window in specs
             ]
+        )
+
+    @classmethod
+    def from_settings(cls, settings: Settings) -> EndpointRegistry:
+        return cls.default(
+            settings.self_hosted_base_url,
+            tier_urls={t: settings.self_hosted_url(t.label()) for t in HOSTED_TIERS},
+            model_names=settings.self_hosted_model_names,
         )
 
     def for_tenant(self, tenant_id: str) -> list[ModelEndpoint]:

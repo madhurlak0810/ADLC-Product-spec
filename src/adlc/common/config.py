@@ -93,7 +93,16 @@ class Settings(BaseSettings):
     usage_signing_key: SecretStr = SecretStr("")
     stripe_api_key: SecretStr = SecretStr("")
 
+    # Self-hosted pool (infra/k8s/inference-*.yaml). One URL serves every tier unless a tier has
+    # its own; in the cluster each tier is its own Service. See infra/k8s/README.md.
     self_hosted_base_url: str = "http://localhost:8000/v1"
+    self_hosted_small_url: str = ""
+    self_hosted_medium_url: str = ""
+    self_hosted_large_url: str = ""
+    # Dev against a hosted OpenAI-compatible API: endpoint id -> that API's model name, as JSON,
+    # and its key. Empty in the cluster (the engines take the gateway's names and need no key).
+    self_hosted_model_names: dict[str, str] = Field(default_factory=dict)
+    self_hosted_api_key: SecretStr = SecretStr("")
 
     # Extra or replacement tokenizers, endpoint id -> "<hf repo>[@<revision>]" or a path to a
     # tokenizer.json, as JSON. See adlc.common.tokens.
@@ -104,6 +113,10 @@ class Settings(BaseSettings):
     @property
     def is_dev(self) -> bool:
         return self.env == "dev"
+
+    def self_hosted_url(self, tier: str) -> str:
+        """Base URL (ending in /v1) of the self-hosted `tier`: small, medium or large."""
+        return getattr(self, f"self_hosted_{tier}_url") or self.self_hosted_base_url
 
     @model_validator(mode="after")
     def _check_required(self) -> Settings:

@@ -1,0 +1,98 @@
+# Small tier: Qwen/Qwen2.5-Coder-7B-Instruct on vLLM. Gateway endpoint id `hosted/small`
+# (src/adlc/model/gateway/registry.py), reached at http://inference-small.inference.svc:8000/v1.
+#
+# Provisional until decision record 0001 (tracker 0-04) is filled in: the model is the leading
+# small candidate and the sizing is what the benchmark measures (evals/benchmark/serve.sh). Values
+# marked P0-02 change with the benchmark result. tests/test_inference_manifests.py checks that
+# --served-model-name and --max-model-len agree with the gateway registry.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: inference-small
+  labels: {app: inference, tier: small}
+spec:
+  replicas: 1   # KEDA owns the count (inference-keda.yaml)
+  strategy:
+    # GPUs are scarce: bring the new pod up before the old one goes, one at a time.
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
+  selector: {matchLabels: {app: inference, tier: small}}
+  template:
+    metadata:
+      labels: {app: inference, tier: small}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8000"
+        prometheus.io/path: /metrics
+    spec:
+      nodeSelector: {adlc.io/pool: gpu}
+      tolerations: [{key: nvidia.com/gpu, operator: Exists, effect: NoSchedule}]
+      terminationGracePeriodSeconds: 120   # let in-flight generations finish
+      initContainers:
+        # Weights come from the shared volume (inference-models.yaml), never from the Hub.
+        # Fail fast, with a clear message, until the download Job has finished.
+        - name: wait-for-weights
+          image: busybox:1.37.0
+          command: [sh, -c, "test -f /models/qwen2.5-coder-7b-instruct/c03e6d358207e414f1eca0bb1891e29f1db0e242/.complete || { echo 'weights missing at /models/qwen2.5-coder-7b-instruct/c03e6d358207e414f1eca0bb1891e29f1db0e242: run the model-download-small Job'; exit 1; }"]
+          volumeMounts: [{name: models, mountPath: /models, readOnly: true}]
+      containers:
+        - name: vllm
+          image: vllm/vllm-openai:v0.10.1.1   # P0-02: engine + tag from the decisive run
+          args:
+            - --model=/models/qwen2.5-coder-7b-instruct/c03e6d358207e414f1eca0bb1891e29f1db0e242
+            - --served-model-name=small     # the gateway sends model="small"
+            - --port=8000
+            - --tensor-parallel-size=1
+            - --max-model-len=32768        # P0-02; = context_window in the registry
+            - --gpu-memory-utilization=0.90  # P0-02
+            - --max-num-seqs=64            # P0-02; KEDA's running-requests target is 75% of this
+            # The platform text and org profile open every prompt: compute their KV once.
+            - --enable-prefix-caching
+            # Report usage.prompt_tokens_details.cached_tokens, which metering bills from.
+            - --enable-prompt-tokens-details
+            # response_format=json_schema (gateway ChatRequest.response_schema, tracker 1-03).
+            - --guided-decoding-backend=xgrammar
+            # Prompts are tenant data: never write them to the pod log.
+            - --disable-log-requests
+          env:
+            - {name: HF_HUB_OFFLINE, value: "1"}
+            - {name: VLLM_NO_USAGE_STATS, value: "1"}
+            - {name: DO_NOT_TRACK, value: "1"}
+          ports: [{name: http, containerPort: 8000}]
+          # /health answers 200 only once the weights are on the GPU and the engine is up.
+          startupProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+            failureThreshold: 60   # up to 10 min to load weights
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 4
+          lifecycle:
+            # Endpoints drop the pod before SIGTERM reaches vLLM.
+            preStop: {exec: {command: [sleep, "15"]}}
+          resources:
+            requests: {cpu: "8", memory: 48Gi, nvidia.com/gpu: 1}
+            limits: {memory: 48Gi, nvidia.com/gpu: 1}
+          volumeMounts:
+            - {name: models, mountPath: /models, readOnly: true}
+            - {name: shm, mountPath: /dev/shm}
+      volumes:
+        - name: models
+          persistentVolumeClaim: {claimName: inference-models, readOnly: true}
+        - name: shm   # NCCL / torch workers need more than the 64 MB default
+          emptyDir: {medium: Memory, sizeLimit: 16Gi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: inference-small
+  labels: {app: inference, tier: small}
+spec:
+  selector: {app: inference, tier: small}
+  ports: [{name: http, port: 8000, targetPort: http}]

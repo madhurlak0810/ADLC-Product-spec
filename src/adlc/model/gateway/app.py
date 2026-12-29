@@ -21,12 +21,14 @@ from adlc.model.tiers import Tier
 app = FastAPI(title="ADLC model gateway")
 
 _settings = get_settings()  # stops start-up with a clear message if config is missing
-_registry = EndpointRegistry.default(_settings.self_hosted_base_url)
+_registry = EndpointRegistry.from_settings(_settings)
 _policies = PolicyStore()
 _adapter = OpenAICompatibleAdapter()
+# Its own adapter, so SELF_HOSTED_API_KEY (dev only) is never sent to a BYO or frontier endpoint.
+_hosted_adapter = OpenAICompatibleAdapter(api_key=_settings.self_hosted_api_key)
 gateway = ModelGateway(
     router=Autorouter(StaticPassRates()),
-    adapters={"hosted": _adapter, "byo": _adapter, "frontier": _adapter},
+    adapters={"hosted": _hosted_adapter, "byo": _adapter, "frontier": _adapter},
     sink=InMemorySink(),  # TODO: KafkaSink
     signer=EventSigner.from_hex(load_usage_signing_key(_settings).get_secret_value()),
 )

@@ -18,7 +18,7 @@ from typing import Any
 
 import httpx
 
-from adlc.common.tokens import count_tokens
+from adlc.common.tokens import count_chat_tokens, count_tokens, register_tokenizer
 
 RETRY_STATUS = {408, 409, 425, 429, 500, 502, 503, 504}
 
@@ -65,6 +65,8 @@ class Completion:
     latency_s: float
     retries: int
     usage_estimated: bool = False
+    # Our own count of the prompt (adlc.common.tokens), to check against tokens_in.
+    tokens_in_counted: int | None = None
 
 
 class ModelCallError(RuntimeError):
@@ -86,6 +88,8 @@ class ChatClient:
         self.cfg = cfg
         self.max_retries = max_retries
         self.sleep = sleep
+        if cfg.hf_id:
+            register_tokenizer(cfg.name, cfg.hf_id)
         headers = {}
         if cfg.api_key_env:
             key = os.environ.get(cfg.api_key_env)
@@ -131,14 +135,17 @@ class ChatClient:
         content = msg.get("content") or ""
         usage = data.get("usage") or {}
         estimated = "prompt_tokens" not in usage or "completion_tokens" not in usage
+        counted_in = count_chat_tokens(messages, self.cfg.name)
         tokens_in = usage.get("prompt_tokens")
         if tokens_in is None:
-            tokens_in = sum(count_tokens(str(m.get("content", ""))) for m in messages)
+            tokens_in = counted_in
         tokens_out = usage.get("completion_tokens")
         if tokens_out is None:
-            tokens_out = count_tokens(content)
+            tokens_out = count_tokens(content, self.cfg.name)
         cached = (usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0
-        return Completion(content, tokens_in, cached, tokens_out, latency, retries, estimated)
+        return Completion(
+            content, tokens_in, cached, tokens_out, latency, retries, estimated, counted_in
+        )
 
 
 class _Retryable(Exception):

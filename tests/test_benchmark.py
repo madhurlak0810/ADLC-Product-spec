@@ -137,7 +137,10 @@ def test_client_estimates_missing_usage():
         lambda req: httpx.Response(200, json={"choices": [{"message": {"content": "abcd"}}]})
     )
     out = asyncio.run(c.complete([{"role": "user", "content": "x" * 40}], 5))
-    assert out.usage_estimated and out.tokens_in == 10 and out.tokens_out == 1
+    # Model "m" has no tokenizer, so the heuristic applies, to the ChatML-framed prompt:
+    # "<|im_start|>user\n" + 40 chars + "<|im_end|>\n<|im_start|>assistant\n" = 90 chars.
+    assert out.usage_estimated and out.tokens_in == 23 and out.tokens_out == 1
+    assert out.tokens_in_counted == out.tokens_in
 
 
 def test_api_key_comes_from_env_only(monkeypatch):

@@ -95,6 +95,12 @@ class Settings(BaseSettings):
 
     self_hosted_base_url: str = "http://localhost:8000/v1"
 
+    # Extra or replacement tokenizers, endpoint id -> "<hf repo>[@<revision>]" or a path to a
+    # tokenizer.json, as JSON. See adlc.common.tokens.
+    tokenizers: dict[str, str] = Field(
+        default_factory=dict, validation_alias=AliasChoices("ADLC_TOKENIZERS", "tokenizers")
+    )
+
     @property
     def is_dev(self) -> bool:
         return self.env == "dev"

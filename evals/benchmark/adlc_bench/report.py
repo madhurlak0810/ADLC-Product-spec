@@ -69,10 +69,31 @@ def summarise_quality(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
             "retries": sum(r["retries"] for r in rs),
             "errors": sum(1 for r in rs if r["error"]),
             "usage_estimated": any(r["usage_estimated"] for r in rs),
+            "token_count_check": _token_count_check(rs),
             "latency_p50_s": _p([r["latency_s"] for r in rs], 0.5),
             "latency_p95_s": _p([r["latency_s"] for r in rs], 0.95),
         }
     return out
+
+
+def _token_count_check(rs: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """How far adlc.common.tokens' prompt counts are from the engine's (tracker 1-01: within
+    1%). None when no run had both numbers (e.g. the frontier reference, builtin models)."""
+    pairs = [
+        (r["count_check_ours"], r["count_check_reported"])
+        for r in rs
+        if r.get("count_check_reported")
+    ]
+    if not pairs:
+        return None
+    ours, reported = sum(p[0] for p in pairs), sum(p[1] for p in pairs)
+    worst = max(abs(o - t) / t for o, t in pairs)
+    return {
+        "runs": len(pairs),
+        "error": round(abs(ours - reported) / reported, 5),
+        "worst_run_error": round(worst, 5),
+        "within_1pct": worst <= 0.01,
+    }
 
 
 def quality_bar(
@@ -395,6 +416,32 @@ def render(summary: dict[str, Any]) -> str:
     ]
     if any(q[n]["usage_estimated"] for n in q):
         out += ["Some endpoints returned no usage; their token counts are estimates.", ""]
+
+    checked = {n: q[n]["token_count_check"] for n in order if q[n].get("token_count_check")}
+    if checked:
+        out += [
+            "## Token counts",
+            "",
+            (
+                "Prompt tokens counted by `adlc.common.tokens` against the engine's "
+                "`usage.prompt_tokens` (tracker 1-01 requires every run within 1%)."
+            ),
+            "",
+            _table(
+                ["Model", "Runs", "Overall error", "Worst run", "Within 1%"],
+                [
+                    [
+                        n,
+                        c["runs"],
+                        f"{c['error']:.2%}",
+                        f"{c['worst_run_error']:.2%}",
+                        "yes" if c["within_1pct"] else "**no**",
+                    ]
+                    for n, c in checked.items()
+                ],
+            ),
+            "",
+        ]
 
     if bar:
         out += ["## Quality bar", ""]

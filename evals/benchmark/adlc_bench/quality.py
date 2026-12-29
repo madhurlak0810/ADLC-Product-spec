@@ -42,6 +42,10 @@ class TaskResult:
     usage_estimated: bool
     detail: str
     error: str = ""
+    # Token-count check (1-01): our count vs the engine's prompt_tokens, summed over the calls
+    # that reported usage and that we could count.
+    count_check_ours: int = 0
+    count_check_reported: int = 0
 
 
 class _BuiltinClient:
@@ -62,7 +66,14 @@ async def run_task(
 ) -> TaskResult:
     messages = build_messages(task)
     max_tokens = cfg.max_tokens.get(task.category, DEFAULT_MAX_TOKENS[task.category])
-    totals = {"tokens_in": 0, "tokens_cached": 0, "tokens_out": 0, "retries": 0}
+    totals = {
+        "tokens_in": 0,
+        "tokens_cached": 0,
+        "tokens_out": 0,
+        "retries": 0,
+        "count_check_ours": 0,
+        "count_check_reported": 0,
+    }
     latency, estimated, attempts = 0.0, False, 0
     first: bool | None = None
     g = Grade(False, "not run")
@@ -82,6 +93,9 @@ async def run_task(
         totals["retries"] += c.retries
         latency += c.latency_s
         estimated = estimated or c.usage_estimated
+        if c.tokens_in_counted is not None and not c.usage_estimated:
+            totals["count_check_ours"] += c.tokens_in_counted
+            totals["count_check_reported"] += c.tokens_in
         # Grading runs tests in a subprocess; keep it off the event loop.
         g = await asyncio.to_thread(grade, task, c.content)
         if first is None:

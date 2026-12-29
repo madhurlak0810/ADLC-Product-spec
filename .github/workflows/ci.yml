@@ -26,6 +26,12 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
 
+      # Tokenizers that adlc.common.tokens pins (tokenizer.json from the Hugging Face Hub).
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-tokenizers-${{ hashFiles('src/adlc/common/tokens.py') }}
+
       - name: Install
         run: |
           python -m pip install --upgrade pip
@@ -50,4 +56,5 @@ jobs:
         env:
           ADLC_REQUIRE_DB: "1"
           ADLC_REQUIRE_VAULT: "1"
+          ADLC_REQUIRE_TOKENIZER: "1"
         run: make test

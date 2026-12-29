@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 import jsonschema
 
 from adlc.common.events import EventSigner, EventSink, SkillRunUsage
-from adlc.common.tokens import count_tokens
+from adlc.common.tokens import count_chat_tokens
 from adlc.control.basekit.compiler import CompiledBaseKit, Gate
 from adlc.control.skill_registry.manifest import SkillPackage
 from adlc.execution.context_store.store import ContextStore
@@ -146,7 +146,8 @@ class SkillsEngine:
         reasons: list[str] = []
         prefix_tokens = ctx.tokens_by_section["prefix"]
         while True:
-            est_in = sum(count_tokens(str(x["content"])) for x in messages)
+            # Whole prompt as the engine will count it: content plus chat-template framing.
+            est_in = count_chat_tokens(messages)
             result = await self.gateway.call(
                 CallContext(step.tenant_id, step.project_id, step.step_run_id, call_index, m.ref),
                 RouteRequest(

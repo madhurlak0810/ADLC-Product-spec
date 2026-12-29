@@ -12,7 +12,7 @@ Five things are still placeholders in the code:
 
 | Placeholder | Where |
 | --- | --- |
-| Tokenizer (`len / 4` heuristic) | `src/adlc/common/tokens.py` |
+| Tokenizer (real tokenizers since 1-01, provisionally the leading candidates; set `TOKENIZERS` to the picks) | `src/adlc/common/tokens.py` |
 | Model catalogue and prices | `src/adlc/model/gateway/registry.py` |
 | Serving engine and model | `infra/k8s/inference-keda.yaml` (`--model=TODO-P0-02-coding-model`) |
 | Embedding dimension | `migrations/sql/0001_init.sql` (`vector(1024)`) |
@@ -114,7 +114,8 @@ _Filled in from the run's proposed decision, then reviewed by a person._
 
 ## Consequences (on GO)
 
-- `common/tokens.py` switches to the chosen tokenizer.
+- `common/tokens.py`: point `TOKENIZERS` at the chosen models, pinned to a commit. The run's
+  "Token counts" table must show every model within 1% (tracker 1-01).
 - `model/gateway/registry.py` gets the real model ids and prices.
 - `rating.py` tier multipliers are set from the measured costs.
 - `infra/k8s/inference-keda.yaml` gets the chosen engine, image tag and model. The KEDA queue

@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 import httpx
+from pydantic import SecretStr
 
 from adlc.model.tiers import ModelEndpoint
 
@@ -41,18 +42,29 @@ class SecretResolver(Protocol):
 class OpenAICompatibleAdapter:
     """Works for vLLM/SGLang (self-hosted), most BYO endpoints and many frontier vendors."""
 
-    def __init__(self, secrets: SecretResolver | None = None, timeout_s: float = 120.0):
+    def __init__(
+        self,
+        secrets: SecretResolver | None = None,
+        timeout_s: float = 120.0,
+        api_key: SecretStr | None = None,
+    ):
+        """`api_key` is sent to every endpoint this adapter serves that has no Vault secret.
+        Only for the dev case of the hosted tiers pointing at a hosted API
+        (SELF_HOSTED_API_KEY); in the cluster the engines take no key."""
         self.secrets = secrets
         self.timeout_s = timeout_s
+        self.api_key = api_key
 
     async def complete(self, endpoint: ModelEndpoint, req: ChatRequest) -> ChatResponse:
         headers = {}
+        if self.api_key and self.api_key.get_secret_value() and not endpoint.vault_secret_path:
+            headers["Authorization"] = f"Bearer {self.api_key.get_secret_value()}"
         if endpoint.vault_secret_path and self.secrets:
             headers["Authorization"] = (
                 f"Bearer {await self.secrets.get(endpoint.vault_secret_path)}"
             )
         body: dict[str, Any] = {
-            "model": endpoint.id.split("/", 1)[-1],
+            "model": endpoint.model_name,
             "messages": req.messages,
             "max_tokens": req.max_tokens,
             "temperature": req.temperature,

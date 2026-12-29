@@ -14,7 +14,7 @@ Five things are still placeholders in the code:
 | --- | --- |
 | Tokenizer (real tokenizers since 1-01, provisionally the leading candidates; set `TOKENIZERS` to the picks) | `src/adlc/common/tokens.py` |
 | Model catalogue and prices | `src/adlc/model/gateway/registry.py` |
-| Serving engine and model | `infra/k8s/inference-keda.yaml` (`--model=TODO-P0-02-coding-model`) |
+| Serving engine and model (provisional picks since 1-02; values marked `P0-02`) | `infra/k8s/inference-{small,medium,large}.yaml`, `inference-models.yaml` |
 | Embedding dimension | `migrations/sql/0001_init.sql` (`vector(1024)`) |
 | Tier multipliers | `src/adlc/control/billing/rating.py` (placeholder constants) |
 
@@ -118,6 +118,9 @@ _Filled in from the run's proposed decision, then reviewed by a person._
   "Token counts" table must show every model within 1% (tracker 1-01).
 - `model/gateway/registry.py` gets the real model ids and prices.
 - `rating.py` tier multipliers are set from the measured costs.
-- `infra/k8s/inference-keda.yaml` gets the chosen engine, image tag and model. The KEDA queue
-  metric changes if the engine is SGLang.
+- `infra/k8s/inference-{small,medium,large}.yaml` and the download Jobs in
+  `inference-models.yaml` get the chosen engine, image tag, models and sizing (context length,
+  GPU memory, max sequences). The KEDA metrics in `inference-keda.yaml` change if the engine is
+  SGLang. `tests/test_inference_manifests.py` keeps them in step with the registry and
+  `tokens.py`. Then run the acceptance checks in `infra/k8s/README.md`.
 - A new migration sets `vector(N)` to the chosen embedding dimension.

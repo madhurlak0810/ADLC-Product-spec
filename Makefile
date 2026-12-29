@@ -1,6 +1,7 @@
 .PHONY: install deps dev dev-reset seed secret-scan migrate migrate-new test lint format format-check typecheck \
 	ci run-edge run-gateway compile-basekit \
-	benchmark benchmark-validate benchmark-dry-run benchmark-report
+	benchmark benchmark-validate benchmark-dry-run benchmark-report \
+	inference-local inference-check-prefix inference-check-load
 
 # Local config. `make dev` creates .env from .env.example on first run; every target then sees
 # its variables (DATABASE_URL, MINIO_ROOT_USER, ...). Nothing here needs .env to exist.
@@ -109,3 +110,29 @@ benchmark-dry-run:
 benchmark-report:
 	@test -n "$(run)" || { echo "usage: make benchmark-report run=evals/benchmark/results/<id>"; exit 1; }
 	$(BENCH_ENV) python -m adlc_bench report $(run)
+
+# Self-hosted tier acceptance checks (tracker 1-02, infra/k8s/README.md), straight to an engine.
+#   make inference-local                     one small model on this GPU, serving all three tiers
+#   make inference-check-prefix MODEL=coder-medium URL=http://localhost:8000/v1
+#   make inference-check-load   MODEL=coder-medium URL=... CONCURRENCY=16
+MODEL ?= coder-medium
+URL ?= $(or $(SELF_HOSTED_BASE_URL),http://localhost:8000/v1)
+CONCURRENCY ?= 16
+LOCAL_MODEL ?= Qwen/Qwen2.5-Coder-7B-Instruct
+VLLM_IMAGE ?= vllm/vllm-openai:v0.10.1.1
+
+inference-local:
+	docker run --rm --gpus all --ipc=host -p 8000:8000 \
+		-v $(or $(HF_HOME),$(HOME)/.cache/huggingface):/root/.cache/huggingface \
+		$(VLLM_IMAGE) \
+		--model $(LOCAL_MODEL) --served-model-name small coder-medium coder-large \
+		--max-model-len 32768 --gpu-memory-utilization 0.90 --max-num-seqs 16 \
+		--enable-prefix-caching --enable-prompt-tokens-details \
+		--guided-decoding-backend xgrammar --disable-log-requests
+
+inference-check-prefix:
+	$(BENCH_ENV) python scripts/inference_check.py prefix --base-url $(URL) --model $(MODEL)
+
+inference-check-load:
+	$(BENCH_ENV) python scripts/inference_check.py load --base-url $(URL) --model $(MODEL) \
+		--concurrency $(CONCURRENCY)

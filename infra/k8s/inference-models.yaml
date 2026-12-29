@@ -1,0 +1,155 @@
+# Model weights for the self-hosted pool, kept on one shared ReadOnlyMany volume so serving pods
+# never download weights at start-up. Pods mount it read-only and run with HF_HUB_OFFLINE=1.
+#
+# Fill it once per model (and again when a revision changes):
+#   kubectl -n inference apply -f inference-models.yaml
+#   kubectl -n inference wait --for=condition=complete job --all --timeout=2h
+#
+# Each Job writes to /models/<name>/<revision>/ and then creates a `.complete` file. The serving
+# pods' init container waits for that file, so a pod never starts on a half-written model.
+# Revisions are the same commits that src/adlc/common/tokens.py pins, so the gateway's token
+# counts and the engine's always come from the same tokenizer files.
+#
+# Alternative: bake the weights into the image (FROM vllm/vllm-openai:<tag>, COPY the snapshot
+# to /models/...) and drop the volume. Start-up is then just the image pull, but a model update
+# means a new image of 15-65 GB. See README.md.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: inference-models
+  labels: {app: inference}
+spec:
+  # RWX/ROX storage, so every replica on every GPU node can mount the same copy:
+  # EFS (EKS) or Filestore (GKE). The class name is set per cluster (TODO: infra/terraform).
+  storageClassName: models-rwx
+  accessModes: [ReadWriteMany]
+  resources:
+    requests:
+      storage: 300Gi   # 7B ~15 GB + 30B-A3B ~61 GB + gpt-oss-120b ~65 GB, with room for one update
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: inference-model-download
+  labels: {app: inference}
+data:
+  download.py: |
+    import os, pathlib
+    from huggingface_hub import snapshot_download
+
+    repo, rev = os.environ["MODEL_REPO"], os.environ["MODEL_REVISION"]
+    dest = pathlib.Path("/models") / os.environ["MODEL_DIR"] / rev
+    done = dest / ".complete"
+    if done.exists():
+        print(f"{repo}@{rev} already present at {dest}")
+    else:
+        snapshot_download(
+            repo, revision=rev, local_dir=dest,
+            # Only what vLLM loads; skips original/ checkpoints and other formats.
+            allow_patterns=["*.json", "*.safetensors", "*.txt", "*.model", "*.jinja", "*.tiktoken"],
+        )
+        done.touch()
+        print(f"downloaded {repo}@{rev} to {dest}")
+---
+# One Job per model so they run in parallel and can be re-run on their own.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: model-download-small
+  labels: {app: inference, tier: small}
+spec:
+  backoffLimit: 3
+  template:
+    metadata:
+      labels: {app: inference-model-download}
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: download
+          image: python:3.12.8-slim
+          command: [sh, -c, "pip install --no-cache-dir 'huggingface_hub[hf_transfer]==0.34.4' && python /scripts/download.py"]
+          env:
+            - {name: MODEL_REPO, value: Qwen/Qwen2.5-Coder-7B-Instruct}
+            - {name: MODEL_REVISION, value: c03e6d358207e414f1eca0bb1891e29f1db0e242}
+            - {name: MODEL_DIR, value: qwen2.5-coder-7b-instruct}
+            - {name: HF_HUB_ENABLE_HF_TRANSFER, value: "1"}
+            - name: HF_TOKEN
+              valueFrom: {secretKeyRef: {name: hf-token, key: token, optional: true}}
+          volumeMounts:
+            - {name: models, mountPath: /models}
+            - {name: scripts, mountPath: /scripts}
+          resources:
+            requests: {cpu: "2", memory: 4Gi}
+      volumes:
+        - name: models
+          persistentVolumeClaim: {claimName: inference-models}
+        - name: scripts
+          configMap: {name: inference-model-download}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: model-download-medium
+  labels: {app: inference, tier: medium}
+spec:
+  backoffLimit: 3
+  template:
+    metadata:
+      labels: {app: inference-model-download}
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: download
+          image: python:3.12.8-slim
+          command: [sh, -c, "pip install --no-cache-dir 'huggingface_hub[hf_transfer]==0.34.4' && python /scripts/download.py"]
+          env:
+            - {name: MODEL_REPO, value: Qwen/Qwen3-Coder-30B-A3B-Instruct}
+            - {name: MODEL_REVISION, value: b2cff646eb4bb1d68355c01b18ae02e7cf42d120}
+            - {name: MODEL_DIR, value: qwen3-coder-30b-a3b-instruct}
+            - {name: HF_HUB_ENABLE_HF_TRANSFER, value: "1"}
+            - name: HF_TOKEN
+              valueFrom: {secretKeyRef: {name: hf-token, key: token, optional: true}}
+          volumeMounts:
+            - {name: models, mountPath: /models}
+            - {name: scripts, mountPath: /scripts}
+          resources:
+            requests: {cpu: "2", memory: 4Gi}
+      volumes:
+        - name: models
+          persistentVolumeClaim: {claimName: inference-models}
+        - name: scripts
+          configMap: {name: inference-model-download}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: model-download-large
+  labels: {app: inference, tier: large}
+spec:
+  backoffLimit: 3
+  template:
+    metadata:
+      labels: {app: inference-model-download}
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: download
+          image: python:3.12.8-slim
+          command: [sh, -c, "pip install --no-cache-dir 'huggingface_hub[hf_transfer]==0.34.4' && python /scripts/download.py"]
+          env:
+            - {name: MODEL_REPO, value: openai/gpt-oss-120b}
+            - {name: MODEL_REVISION, value: b5c939de8f754692c1647ca79fbf85e8c1e70f8a}
+            - {name: MODEL_DIR, value: gpt-oss-120b}
+            - {name: HF_HUB_ENABLE_HF_TRANSFER, value: "1"}
+            - name: HF_TOKEN
+              valueFrom: {secretKeyRef: {name: hf-token, key: token, optional: true}}
+          volumeMounts:
+            - {name: models, mountPath: /models}
+            - {name: scripts, mountPath: /scripts}
+          resources:
+            requests: {cpu: "2", memory: 4Gi}
+      volumes:
+        - name: models
+          persistentVolumeClaim: {claimName: inference-models}
+        - name: scripts
+          configMap: {name: inference-model-download}

@@ -1,0 +1,16 @@
+# Self-hosted inference pool. Needs: a GPU node pool labelled adlc.io/pool=gpu, the NVIDIA device
+# plugin, KEDA, the Prometheus Operator and an RWX storage class named models-rwx.
+#   kubectl apply -k infra/k8s
+# See README.md for the order (weights first) and the acceptance checks.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: inference
+resources:
+  - namespace.yaml
+  - inference-models.yaml
+  - inference-small.yaml
+  - inference-medium.yaml
+  - inference-large.yaml
+  - inference-keda.yaml
+  - inference-monitoring.yaml
+  - inference-network.yaml

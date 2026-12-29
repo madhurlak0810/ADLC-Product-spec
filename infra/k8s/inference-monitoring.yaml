@@ -1,0 +1,51 @@
+# Prometheus scraping for the self-hosted pool (Prometheus Operator). The pods also carry
+# prometheus.io/* annotations for an annotation-based scrape config; use one or the other.
+#
+# Metrics the platform reads (vLLM V1 names; they differ between engines and versions):
+#   vllm:num_requests_waiting / vllm:num_requests_running   KEDA (inference-keda.yaml)
+#   vllm:prefix_cache_queries_total / vllm:prefix_cache_hits_total
+#                                                           prefix-cache hit rate, in tokens
+#   vllm:time_to_first_token_seconds (histogram)            TTFT SLO (p95 <= 3 s)
+#   vllm:time_per_output_token_seconds (histogram)          decode speed SLO (>= 20 tok/s)
+# Every series has `model_name` (= --served-model-name); `tier` is copied from the pod label.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: inference
+  labels: {app: inference}
+spec:
+  selector: {matchLabels: {app: inference}}
+  podTargetLabels: [tier]
+  podMetricsEndpoints:
+    - port: http
+      path: /metrics
+      interval: 15s
+---
+# Recording rules for dashboards and the acceptance checks in README.md.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: inference
+  labels: {app: inference}
+spec:
+  groups:
+    - name: inference.rules
+      rules:
+        - record: model_name:vllm_prefix_cache_hit_ratio:rate5m
+          expr: |
+            sum by (model_name) (rate(vllm:prefix_cache_hits_total[5m]))
+              / clamp_min(sum by (model_name) (rate(vllm:prefix_cache_queries_total[5m])), 1)
+        - record: model_name:vllm_ttft_seconds:p95_5m
+          expr: |
+            histogram_quantile(0.95,
+              sum by (model_name, le) (rate(vllm:time_to_first_token_seconds_bucket[5m])))
+        - record: model_name:vllm_time_per_output_token_seconds:p95_5m
+          expr: |
+            histogram_quantile(0.95,
+              sum by (model_name, le) (rate(vllm:time_per_output_token_seconds_bucket[5m])))
+        - alert: InferenceTTFTOverSLO
+          expr: model_name:vllm_ttft_seconds:p95_5m > 3
+          for: 10m
+          labels: {severity: warning}
+          annotations:
+            summary: "{{ $labels.model_name }}: p95 time to first token over 3 s for 10 min"

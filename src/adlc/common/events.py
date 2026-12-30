@@ -81,14 +81,26 @@ class EventSigner:
 
 
 class EventSink(Protocol):
-    def emit(self, event: UsageEventBase) -> None: ...
+    def start(self) -> None: ...
+
+    def emit(self, event: UsageEventBase) -> None:
+        """Take responsibility for the event without waiting on the network."""
+
+    def close(self) -> None:
+        """Flush. Called once, at shutdown."""
 
 
 class InMemorySink:
-    """Test/dev sink. Production: adlc.metering.sinks.KafkaSink."""
+    """For tests. Services use adlc.metering.pipeline.KafkaSink."""
 
     def __init__(self) -> None:
         self.events: list[UsageEventBase] = []
 
+    def start(self) -> None:
+        pass
+
     def emit(self, event: UsageEventBase) -> None:
         self.events.append(event)
+
+    def close(self) -> None:
+        pass

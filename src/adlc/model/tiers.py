@@ -34,6 +34,9 @@ class ModelEndpoint:
     base_url: str | None = None
     vault_secret_path: str | None = None  # BYO/frontier keys live in Vault, never in prompts
     served_model: str | None = None  # `model` sent to the backend; default: the id after "/"
+    # The backend constrains decoding to `response_format: json_schema`. When False the field is
+    # not sent (some servers reject it) and the gateway only checks the finished output.
+    supports_json_schema: bool = False
 
     @property
     def model_name(self) -> str:

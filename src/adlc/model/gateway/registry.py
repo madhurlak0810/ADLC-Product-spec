@@ -51,6 +51,7 @@ class EndpointRegistry:
                     window,
                     base_url=urls.get(tier) or self_hosted_base_url,
                     served_model=names.get(id),
+                    supports_json_schema=True,  # vLLM guided decoding (infra/k8s)
                 )
                 for id, tier, price_in, price_out, window in specs
             ]

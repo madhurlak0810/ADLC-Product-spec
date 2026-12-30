@@ -65,6 +65,9 @@ class Settings(BaseSettings):
     migration_database_url: str = ""
     redis_url: str = "redis://localhost:6379/0"
     kafka_brokers: str = "localhost:19092"
+    # Where usage events wait until Kafka has them (adlc.metering.spool). Outside dev this must
+    # be a volume that outlives the container.
+    usage_spool_dir: str = ".adlc/usage-spool"
     clickhouse_url: str = ""
     temporal_host: str = "localhost:7233"
 

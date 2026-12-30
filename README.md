@@ -67,6 +67,9 @@ restart; the KV mounts come back by themselves.
   (`VAULT_AUTH_METHOD=approle`, `VAULT_ROLE_ID`, `VAULT_SECRET_ID`).
 - **Usage signing key**: `USAGE_SIGNING_KEY` in dev only (empty means a throwaway key). Outside
   dev it must be unset, and the gateway reads it from Vault at `platform/usage-signing-key`.
+- **Usage spool**: the gateway writes each usage event to `USAGE_SPOOL_DIR` (default
+  `.adlc/usage-spool`) and deletes it once Kafka has it, so it starts and serves with Kafka down
+  and sends the backlog later. Outside dev, mount a volume there that outlives the pod.
 - **Redaction**: secrets are `SecretStr`, URLs print with the password masked, and every secret
   value the process loads is masked in log lines and span attributes
   (`src/adlc/common/redaction.py`). To check a run, save its logs and run
@@ -85,10 +88,10 @@ restart; the KV mounts come back by themselves.
 | Execution | Skills engine | `src/adlc/execution/skills_engine/` | Context assembly, selection, 2 repairs then escalate |
 | Execution | Tool runners | `src/adlc/execution/runners/` | Local subprocess runner (dev only); Firecracker stub |
 | Execution | Context store | `src/adlc/execution/context_store/` | Tag-scoped retrieval (in-memory), regex repo map |
-| Model | Model gateway | `src/adlc/model/gateway/` | OpenAI-compatible API, retries, usage events |
+| Model | Model gateway | `src/adlc/model/gateway/` | OpenAI-compatible API, streaming, JSON-schema output, retries, usage events |
 | Model | Autorouter | `src/adlc/model/autorouter/` | v1 rules + circuit breaker |
 | Model | Self-hosted / BYO / frontier | `src/adlc/model/adapters/` | One OpenAI-compatible adapter, Vault key injection |
-| Cross-cutting | Metering pipeline | `src/adlc/metering/` + `infra/clickhouse/` | Kafka sink, verify+dedupe consumer |
+| Cross-cutting | Metering pipeline | `src/adlc/metering/` + `infra/clickhouse/` | Kafka sink with on-disk spool, verify+dedupe consumer |
 | Cross-cutting | Observability | `src/adlc/observability/` | Span wrapper stub |
 
 Other parts of the repo:
@@ -121,7 +124,11 @@ Other parts of the repo:
 - **BYO endpoints stay with their tenant.** The router and the SQL policy both stop one tenant
   from using another tenant's endpoint.
 - **Usage events.** Each event is Ed25519-signed and carries an idempotency key. The consumer
-  rejects bad signatures and drops duplicates.
+  rejects bad signatures and drops duplicates. A streamed call emits its one event when the
+  stream ends, also when it fails half-way or the client disconnects.
+- **Schema-checked output.** A call with a JSON-schema `response_format` returns matching output
+  or an error (502, or an `error` event in a stream), never output that does not match.
+- **Retries only on timeouts and 5xx.** Never on a 4xx, and never once a stream has started.
 - **Budget caps.** A budget cap blocks new runs only, never one in flight. Alerts fire at 80%
   and 100%.
 

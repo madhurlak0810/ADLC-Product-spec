@@ -6,6 +6,8 @@ __pycache__/
 dist/
 *.egg-info/
 .env
+# Usage events waiting for Kafka (USAGE_SPOOL_DIR)
+.adlc/
 node_modules/
 .next/
 .terraform/

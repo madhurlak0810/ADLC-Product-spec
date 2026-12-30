@@ -6,19 +6,49 @@ question (does it share this gateway and metering?).
 
 from __future__ import annotations
 
+import asyncio
+import json
+import logging
+import time
+import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import Any
+
 from fastapi import FastAPI, Header, HTTPException
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
+from starlette.types import Receive, Scope, Send
 
 from adlc.common.config import get_settings
-from adlc.common.events import EventSigner, InMemorySink
+from adlc.common.events import EventSigner
+from adlc.common.redaction import scrub
 from adlc.common.secrets import load_usage_signing_key
-from adlc.model.adapters.base import ChatRequest, OpenAICompatibleAdapter
-from adlc.model.autorouter.router import Autorouter, NoRouteError, RouteRequest, StaticPassRates
+from adlc.metering.pipeline import KafkaSink
+from adlc.model.adapters.base import (
+    ChatRequest,
+    ChatResponse,
+    OpenAICompatibleAdapter,
+    ProviderError,
+)
+from adlc.model.autorouter.router import (
+    Autorouter,
+    NoRouteError,
+    RouteDecision,
+    RouteRequest,
+    StaticPassRates,
+)
 from adlc.model.gateway.registry import EndpointRegistry, PolicyStore
-from adlc.model.gateway.service import CallContext, ModelGateway
+from adlc.model.gateway.schema import requested_schema
+from adlc.model.gateway.service import (
+    CallContext,
+    GatewayStream,
+    ModelGateway,
+    SchemaMismatchError,
+)
 from adlc.model.tiers import Tier
 
-app = FastAPI(title="ADLC model gateway")
+log = logging.getLogger(__name__)
 
 _settings = get_settings()  # stops start-up with a clear message if config is missing
 _registry = EndpointRegistry.from_settings(_settings)
@@ -29,9 +59,22 @@ _hosted_adapter = OpenAICompatibleAdapter(api_key=_settings.self_hosted_api_key)
 gateway = ModelGateway(
     router=Autorouter(StaticPassRates()),
     adapters={"hosted": _hosted_adapter, "byo": _adapter, "frontier": _adapter},
-    sink=InMemorySink(),  # TODO: KafkaSink
+    sink=KafkaSink(_settings.kafka_brokers, spool_dir=_settings.usage_spool_dir),
     signer=EventSigner.from_hex(load_usage_signing_key(_settings).get_secret_value()),
 )
+
+
+@asynccontextmanager
+async def _lifespan(_: FastAPI) -> AsyncIterator[None]:
+    await asyncio.to_thread(gateway.sink.start)
+    try:
+        yield
+    finally:
+        await gateway.drain()
+        await asyncio.to_thread(gateway.sink.close)
+
+
+app = FastAPI(title="ADLC model gateway", lifespan=_lifespan)
 
 
 class ChatCompletionBody(BaseModel):
@@ -40,6 +83,8 @@ class ChatCompletionBody(BaseModel):
     max_tokens: int = 1024
     temperature: float = 0.2
     response_format: dict | None = None
+    stream: bool = False
+    stream_options: dict | None = None  # {"include_usage": true} adds a last chunk with usage
 
 
 @app.post("/v1/chat/completions")
@@ -53,19 +98,32 @@ async def chat_completions(
 ):
     min_tier = Tier.SMALL if body.model == "auto" else Tier.parse(body.model)
     est_in = sum(len(str(m.get("content", ""))) for m in body.messages) // 4
-    schema = (body.response_format or {}).get("json_schema", {}).get("schema")
     try:
-        result = await gateway.call(
-            CallContext(
-                x_adlc_tenant, x_adlc_project, x_adlc_step_run, x_adlc_call_index, x_adlc_skill
-            ),
-            RouteRequest(x_adlc_tenant, x_adlc_skill, min_tier, est_in, body.max_tokens),
-            _policies.get(x_adlc_tenant),
-            _registry.for_tenant(x_adlc_tenant),
-            ChatRequest(body.messages, body.max_tokens, schema, body.temperature),
-        )
+        schema = requested_schema(body.response_format)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    call = (
+        CallContext(
+            x_adlc_tenant, x_adlc_project, x_adlc_step_run, x_adlc_call_index, x_adlc_skill
+        ),
+        RouteRequest(x_adlc_tenant, x_adlc_skill, min_tier, est_in, body.max_tokens),
+        _policies.get(x_adlc_tenant),
+        _registry.for_tenant(x_adlc_tenant),
+        ChatRequest(body.messages, body.max_tokens, schema, body.temperature),
+    )
+    try:
+        if body.stream:
+            include_usage = bool((body.stream_options or {}).get("include_usage"))
+            return _GatewayStreamingResponse(await gateway.stream(*call), include_usage)
+        result = await gateway.call(*call)
     except NoRouteError as e:
         raise HTTPException(status_code=422, detail=f"no route: {e}") from e
+    except ProviderError as e:
+        raise HTTPException(status_code=_http_status(e), detail=scrub(str(e))) from e
+    if result.schema_error:
+        raise HTTPException(
+            status_code=502, detail=f"output does not match the schema: {result.schema_error}"
+        )
     r = result.response
     return {
         "object": "chat.completion",
@@ -74,19 +132,87 @@ async def chat_completions(
             {
                 "index": 0,
                 "message": {"role": "assistant", "content": r.content},
-                "finish_reason": "stop",
+                "finish_reason": r.finish_reason,
             }
         ],
-        "usage": {
-            "prompt_tokens": r.tokens_in,
-            "completion_tokens": r.tokens_out,
-            "prompt_tokens_details": {"cached_tokens": r.tokens_cached},
-        },
-        "adlc": {
-            "tier": result.decision.tier.label(),
-            "router_reason": result.decision.reason_text,
-        },
+        "usage": _usage(r),
+        "adlc": _adlc(result.decision),
     }
+
+
+class _GatewayStreamingResponse(StreamingResponse):
+    """Server-sent events in the OpenAI chunk format."""
+
+    def __init__(self, stream: GatewayStream, include_usage: bool):
+        super().__init__(
+            _sse(stream, include_usage),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+        self._stream = stream
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            # When the client disconnects Starlette drops the body iterator without closing it.
+            await self._stream.aclose()
+
+
+async def _sse(stream: GatewayStream, include_usage: bool) -> AsyncIterator[str]:
+    base = {
+        "id": f"chatcmpl-{uuid.uuid4().hex}",
+        "object": "chat.completion.chunk",
+        "created": int(time.time()),
+        "model": stream.decision.endpoint.id,
+    }
+
+    def chunk(delta: dict[str, Any], finish_reason: str | None = None, **more: Any) -> str:
+        choice = {"index": 0, "delta": delta, "finish_reason": finish_reason}
+        return _event({**base, "choices": [choice], **more})
+
+    yield chunk({"role": "assistant", "content": ""}, adlc=_adlc(stream.decision))
+    try:
+        async for d in stream:
+            yield chunk({"content": d.content} if d.content else {}, d.finish_reason)
+    except (ProviderError, SchemaMismatchError) as e:
+        # The 200 is already sent, so the error goes in the stream, and there is no [DONE].
+        log.warning("stream failed: %s", e)
+        if isinstance(e, SchemaMismatchError):
+            code, message = 502, f"output does not match the schema: {e}"
+        else:
+            code, message = _http_status(e), str(e)
+        yield _event({"error": {"message": scrub(message), "code": code}})
+        return
+    if include_usage:
+        yield _event({**base, "choices": [], "usage": _usage(stream.response)})
+    yield "data: [DONE]\n\n"
+
+
+def _event(data: dict[str, Any]) -> str:
+    return f"data: {json.dumps(data, separators=(',', ':'))}\n\n"
+
+
+def _http_status(e: ProviderError) -> int:
+    """What our caller sees: its own mistakes and rate limits as they are, the rest as ours."""
+    if e.timeout:
+        return 504
+    if e.status is not None and (e.bad_request or e.status == 429):
+        return e.status
+    return 502
+
+
+def _usage(r: ChatResponse) -> dict[str, Any]:
+    return {
+        "prompt_tokens": r.tokens_in,
+        "completion_tokens": r.tokens_out,
+        "total_tokens": r.tokens_in + r.tokens_out,
+        "prompt_tokens_details": {"cached_tokens": r.tokens_cached},
+    }
+
+
+def _adlc(decision: RouteDecision) -> dict[str, str]:
+    return {"tier": decision.tier.label(), "router_reason": decision.reason_text}
 
 
 @app.get("/healthz")

@@ -81,6 +81,10 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("OBJECT_STORE_SECRET_KEY", "MINIO_ROOT_PASSWORD"),
     )
 
+    object_store_region: str = "us-east-1"  # part of the request signature; MinIO's default
+    # Downloaded skill packages (adlc.control.skill_registry). Safe to delete at any time.
+    skill_cache_dir: str = ".adlc/skill-cache"
+
     # Vault. `token` auth uses VAULT_TOKEN; `approle` logs in with VAULT_ROLE_ID/VAULT_SECRET_ID.
     vault_addr: str = ""
     vault_auth_method: Literal["token", "approle"] = "token"

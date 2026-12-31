@@ -55,6 +55,8 @@ COMPOSE_PG_ADMIN_URL := postgresql://adlc:adlc@localhost:5432/postgres
 # Vault tests likewise use the compose Vault (dev root token `dev`) when it is running; each run
 # writes under its own tenant id and deletes what it wrote.
 COMPOSE_VAULT_ADDR := http://localhost:8200
+# And the compose MinIO. Tests only add objects to its `skills` bucket, under their sha256.
+COMPOSE_S3_URL := http://localhost:9000
 
 test:
 	@running=$$(command -v docker >/dev/null 2>&1 \
@@ -64,6 +66,11 @@ test:
 	fi; \
 	if [ -z "$$ADLC_TEST_VAULT_ADDR" ] && echo "$$running" | grep -qx vault; then \
 		export ADLC_TEST_VAULT_ADDR=$(COMPOSE_VAULT_ADDR) ADLC_TEST_VAULT_TOKEN=dev; \
+	fi; \
+	if [ -z "$$ADLC_TEST_S3_URL" ] && echo "$$running" | grep -qx minio; then \
+		export ADLC_TEST_S3_URL=$(COMPOSE_S3_URL) \
+			ADLC_TEST_S3_ACCESS_KEY=$${MINIO_ROOT_USER:-adlc} \
+			ADLC_TEST_S3_SECRET_KEY=$${MINIO_ROOT_PASSWORD:-adlc-dev-secret}; \
 	fi; \
 	python -m pytest -q
 

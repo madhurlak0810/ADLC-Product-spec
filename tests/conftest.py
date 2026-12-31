@@ -14,6 +14,7 @@ from sqlalchemy import make_url
 from adlc.model.tiers import ModelEndpoint, Tier
 
 if TYPE_CHECKING:
+    from adlc.common.object_store import S3Store
     from adlc.common.secrets import VaultSecrets
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -196,3 +197,66 @@ def vault() -> Iterator[VaultSecrets]:
         _ensure_kv_mounts(addr, token, ("tenants", "platform"))
         with VaultSecrets(addr, token=token) as client:
             yield client
+
+
+# --- MinIO ---------------------------------------------------------------------------------
+#
+# `s3` gives an S3Store on a real MinIO with the `skills` bucket in place:
+#   1. ADLC_TEST_S3_URL (+ ADLC_TEST_S3_ACCESS_KEY and ADLC_TEST_S3_SECRET_KEY, default the
+#      .env.example ones), which `make test` sets to the compose MinIO when it is running, or else
+#   2. a MinIO container started with testcontainers (needs Docker).
+# With neither, these tests are skipped, unless ADLC_REQUIRE_S3=1 (as in CI).
+
+MINIO_IMAGE = "bitnamilegacy/minio:2025.7.23-debian-12-r5"  # same tag as docker-compose.yml
+
+
+@contextmanager
+def _s3_server() -> Iterator[tuple[str, str, str]]:
+    access_key = os.environ.get("ADLC_TEST_S3_ACCESS_KEY", "adlc")
+    secret_key = os.environ.get("ADLC_TEST_S3_SECRET_KEY", "adlc-dev-secret")
+    if url := os.environ.get("ADLC_TEST_S3_URL"):
+        yield url, access_key, secret_key
+        return
+    try:
+        from testcontainers.core.container import DockerContainer
+
+        container = (
+            DockerContainer(MINIO_IMAGE)
+            .with_env("MINIO_ROOT_USER", access_key)
+            .with_env("MINIO_ROOT_PASSWORD", secret_key)
+            .with_exposed_ports(9000)
+        )
+        container.start()
+    except Exception as exc:  # noqa: BLE001 - no testcontainers, or no Docker daemon
+        message = f"no MinIO for object store tests (set ADLC_TEST_S3_URL or run Docker): {exc}"
+        if os.environ.get("ADLC_REQUIRE_S3") == "1":
+            pytest.fail(message, pytrace=False)
+        pytest.skip(message)
+    try:
+        host, port = container.get_container_host_ip(), container.get_exposed_port(9000)
+        yield f"http://{host}:{port}", access_key, secret_key
+    finally:
+        container.stop()
+
+
+@pytest.fixture(scope="session")
+def s3() -> Iterator[S3Store]:
+    import time
+
+    import httpx
+
+    from adlc.common.object_store import S3Store
+
+    with _s3_server() as (url, access_key, secret_key):
+        store = S3Store(url, access_key, secret_key)
+        deadline = time.monotonic() + 60
+        while True:  # a fresh container takes a moment to come up
+            try:
+                store.ensure_bucket("skills")
+                break
+            except httpx.HTTPError as exc:
+                if time.monotonic() > deadline:
+                    pytest.fail(f"MinIO at {url} did not become ready: {exc}", pytrace=False)
+                time.sleep(0.5)
+        yield store
+        store.close()

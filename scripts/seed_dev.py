@@ -17,23 +17,20 @@ Dev only. Credentials are the local ones from .env.example.
 from __future__ import annotations
 
 import asyncio
-import hashlib
-import hmac
 import sys
-from datetime import UTC, datetime
 from pathlib import Path
-from urllib.parse import urlsplit
 
-import httpx
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from adlc.common.config import ConfigError, get_settings
 from adlc.common.db import create_engine, create_session_factory, tenant_session
+from adlc.common.object_store import S3Store
 from adlc.common.tenancy import PlanTier, Role, TenantContext
 from adlc.control.basekit.compiler import compile_basekit, load_basekit
+from adlc.control.skill_registry.evals import GoldenCasesPresent
 from adlc.control.skill_registry.manifest import SkillPackage
-from adlc.control.skill_registry.registry import EvalStatus, SkillRegistry
+from adlc.control.skill_registry.registry import ImmutableVersionError, SkillRegistry
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE_KIT = ROOT / "examples" / "base-kit.yaml"
@@ -49,83 +46,6 @@ DEMO_KMS_KEY = "dev-local"  # no KMS locally
 
 def log(what: str, status: str) -> None:
     print(f"  {status:<8} {what}")
-
-
-# --- Object store ------------------------------------------------------------------------------
-
-
-class S3Store:
-    """Minimal S3 client for MinIO (path-style, SigV4), enough for the seed.
-
-    Implements the registry's ObjectStore protocol. The first segment of a key is the bucket:
-    `skills/platform/adlc-spec/1.3.0.tar.gz` goes to bucket `skills`.
-    """
-
-    def __init__(self, endpoint: str, access_key: str, secret_key: str, region: str = "us-east-1"):
-        self.endpoint = endpoint.rstrip("/")
-        self.host = urlsplit(self.endpoint).netloc
-        self.access_key = access_key
-        self.secret_key = secret_key
-        self.region = region
-        self.http = httpx.Client(timeout=30)
-
-    def put(self, key: str, data: bytes) -> str:
-        bucket, _, obj = key.partition("/")
-        if not obj:
-            raise ValueError(f"object key {key!r} has no bucket prefix")
-        self._request("PUT", f"/{bucket}/{obj}", data).raise_for_status()
-        return f"s3://{bucket}/{obj}"
-
-    def ensure_bucket(self, bucket: str) -> bool:
-        """Create the bucket if it is missing. Returns True if it was created."""
-        if self._request("HEAD", f"/{bucket}").status_code == 200:
-            return False
-        self._request("PUT", f"/{bucket}").raise_for_status()
-        return True
-
-    def _request(self, method: str, path: str, body: bytes = b"") -> httpx.Response:
-        now = datetime.now(UTC)
-        amz_date = now.strftime("%Y%m%dT%H%M%SZ")
-        day = now.strftime("%Y%m%d")
-        payload_hash = hashlib.sha256(body).hexdigest()
-        headers = {"host": self.host, "x-amz-content-sha256": payload_hash, "x-amz-date": amz_date}
-        signed = ";".join(sorted(headers))
-        canonical = "\n".join(
-            [
-                method,
-                path,  # keys here are plain [a-z0-9./-]; nothing to percent-encode
-                "",
-                "".join(f"{k}:{headers[k]}\n" for k in sorted(headers)),
-                signed,
-                payload_hash,
-            ]
-        )
-        scope = f"{day}/{self.region}/s3/aws4_request"
-        to_sign = "\n".join(
-            ["AWS4-HMAC-SHA256", amz_date, scope, hashlib.sha256(canonical.encode()).hexdigest()]
-        )
-        key = f"AWS4{self.secret_key}".encode()
-        for part in (day, self.region, "s3", "aws4_request"):
-            key = hmac.new(key, part.encode(), hashlib.sha256).digest()
-        signature = hmac.new(key, to_sign.encode(), hashlib.sha256).hexdigest()
-        headers["authorization"] = (
-            f"AWS4-HMAC-SHA256 Credential={self.access_key}/{scope}, "
-            f"SignedHeaders={signed}, Signature={signature}"
-        )
-        return self.http.request(method, self.endpoint + path, content=body, headers=headers)
-
-
-class GoldenCasesPresent:
-    """Dev stand-in for the eval runner: passes if the package ships golden cases.
-
-    There is no model to run evals against locally, so this checks only that the evals the
-    manifest points at exist. Real publishes go through the eval service.
-    """
-
-    def run(self, pkg: SkillPackage) -> EvalStatus:
-        evals = pkg.manifest.evals
-        cases = list((pkg.root / evals).glob("*.yaml")) if evals else []
-        return EvalStatus.PASSED if cases else EvalStatus.FAILED
 
 
 # --- Seed steps --------------------------------------------------------------------------------
@@ -198,76 +118,36 @@ async def seed_base_kit(factory: async_sessionmaker[AsyncSession]) -> None:
     log(f"base kit v{version} (profile {compiled.profile_hash[:12]})", "created")
 
 
-async def seed_skill(factory: async_sessionmaker[AsyncSession], store: S3Store) -> None:
+async def seed_skill(registry: SkillRegistry) -> None:
     pkg = SkillPackage.load(SKILL_DIR)
-    m = pkg.manifest
-    owner = "platform"
-    skill_id = f"skill_{owner}_{m.name}"
-    async with factory() as s, s.begin():
-        exists = (
-            await s.execute(
-                text(
-                    "SELECT 1 FROM skill_version v JOIN skill k ON k.id = v.skill_id"
-                    " WHERE k.owner = :owner AND k.name = :name AND v.semver = :semver"
-                ),
-                {"owner": owner, "name": m.name, "semver": m.version},
-            )
-        ).first()
-        if exists:
-            log(f"skill {m.ref}", "exists")
-            return
-
-        rec = SkillRegistry(store, GoldenCasesPresent()).publish(pkg, owner=owner)
-        await s.execute(
-            text(
-                "INSERT INTO skill (id, owner, name, phase) VALUES (:id, :owner, :name, :phase)"
-                " ON CONFLICT (owner, name) DO NOTHING"
-            ),
-            {"id": skill_id, "owner": owner, "name": m.name, "phase": str(m.phase)},
-        )
-        # skill_version has rules that forbid UPDATE, so no ON CONFLICT here: the check above
-        # already established this version is new.
-        await s.execute(
-            text(
-                "INSERT INTO skill_version (skill_id, semver, package_uri, signature, eval_status)"
-                " SELECT id, :semver, :uri, :sig, :status FROM skill"
-                " WHERE owner = :owner AND name = :name"
-            ),
-            {
-                "semver": m.version,
-                "uri": rec.package_uri,
-                "sig": rec.signature,
-                "status": str(rec.eval_status),
-                "owner": owner,
-                "name": m.name,
-            },
-        )
-    log(f"skill {m.ref} -> {rec.package_uri}", "created")
+    try:
+        rec = await registry.publish(pkg)
+    except ImmutableVersionError:
+        log(f"skill {pkg.manifest.ref}", "exists")
+        return
+    log(f"skill {rec.ref} -> {rec.package_uri}", "created")
 
 
 async def main() -> int:
     settings = get_settings()
     try:
-        settings.require(
-            "database_url", "object_store_url", "object_store_access_key", "object_store_secret_key"
-        )
+        settings.require("database_url")
+        store = S3Store.from_settings(settings)
     except ConfigError as e:
         print(e)
         return 2
-    store = S3Store(
-        settings.object_store_url,
-        settings.object_store_access_key,
-        settings.object_store_secret_key.get_secret_value(),
-    )
     engine = create_engine(settings.database_url)
     factory = create_session_factory(engine)
+    registry = SkillRegistry(
+        store, GoldenCasesPresent(), cache_dir=settings.skill_cache_dir, sessions=factory
+    )
     print("Seeding local stack:")
     try:
         for bucket in BUCKETS:  # compose creates them; this covers a store started some other way
             log(f"bucket {bucket}", "created" if store.ensure_bucket(bucket) else "exists")
         await seed_tenant(factory)
         await seed_base_kit(factory)
-        await seed_skill(factory, store)
+        await seed_skill(registry)
     finally:
         await engine.dispose()
     print("Done.")

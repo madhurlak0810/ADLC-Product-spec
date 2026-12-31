@@ -6,7 +6,7 @@ __pycache__/
 dist/
 *.egg-info/
 .env
-# Usage events waiting for Kafka (USAGE_SPOOL_DIR)
+# Usage events waiting for Kafka (USAGE_SPOOL_DIR), cached skill packages (SKILL_CACHE_DIR)
 .adlc/
 node_modules/
 .next/

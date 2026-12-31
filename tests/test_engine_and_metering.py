@@ -1,17 +1,10 @@
 import asyncio
 import json
 
-import pytest
-
 from adlc.common.events import EventSigner, InMemorySink, ModelCallUsage
 from adlc.control.basekit.compiler import compile_basekit, load_basekit
 from adlc.control.billing.rating import RatingService
 from adlc.control.skill_registry.manifest import SkillPackage
-from adlc.control.skill_registry.registry import (
-    EvalStatus,
-    ImmutableVersionError,
-    SkillRegistry,
-)
 from adlc.edge.budget import BudgetCaps, BudgetGuard, InMemoryCounter
 from adlc.execution.context_store.store import InMemoryContextStore
 from adlc.execution.skills_engine.engine import SkillsEngine, StepInput
@@ -105,28 +98,6 @@ def test_rating_traces_back_to_events():
     assert line.credits > 0 and line.event_keys == ["s:call_0"]
     byo = e.model_copy(update={"byo": True})
     assert RatingService().rate([byo])[0].credits < line.credits
-
-
-def test_registry_requires_evals_and_is_immutable(root):
-    class Store:
-        def put(self, key, data):
-            return f"s3://skills/{key}"
-
-    class Evals:
-        def __init__(self, s):
-            self.s = s
-
-        def run(self, pkg):
-            return self.s
-
-    pkg = SkillPackage.load(root / "skills/adlc-spec")
-    with pytest.raises(ValueError):
-        SkillRegistry(Store(), Evals(EvalStatus.FAILED)).publish(pkg)
-    reg = SkillRegistry(Store(), Evals(EvalStatus.PASSED))
-    rec = reg.publish(pkg)
-    assert rec.package_uri.endswith("adlc-spec/1.3.0.tar.gz")
-    with pytest.raises(ImmutableVersionError):
-        reg.publish(pkg)
 
 
 def test_budget_blocks_new_runs_only():

@@ -78,6 +78,7 @@ restart; the KV mounts come back by themselves.
 ### Skills
 
 ```bash
+adlc-skill eval skills/adlc-spec        # run its golden cases on a live endpoint, print a table
 adlc-skill publish skills/adlc-spec     # run its evals, upload the package, record the version
 adlc-skill list                         # the latest version of each skill; --owner t_dev adds a tenant's
 ```
@@ -88,8 +89,25 @@ Metadata is in Postgres (`skill`, `skill_version`), and the package is in the ob
 refuses a package whose digest is not the published one. Runs take versions from
 `SkillRegistry.pin`, which refuses any whose evals did not pass.
 
-There is no real eval runner yet. In dev, publishing only checks that the package has golden
-cases; outside dev, `adlc-skill publish` refuses.
+**Evals.** Each file in a skill's `evals/golden/` is a case: an `input` and an `expect` block
+(the checks are listed in `src/adlc/control/skill_registry/evals.py`). `adlc-skill eval` runs each
+case 3 times (`--samples`) through the skills engine on the endpoint the router picks for the
+skill's tier (`--model` for another) and saves pass rate, tokens, credits and latency per case in
+Postgres (`skill_eval_run`, `skill_eval_case`). It needs `DATABASE_URL`, migrated to head, and
+`SELF_HOSTED_*`, pointing at staging or at a local model (`infra/k8s/README.md`).
+
+- Publishing is refused when the pass rate is under `eval_pass_rate` in `skill.yaml` (default
+  0.9). In dev, `publish` needs no model: it only checks that the package has golden cases.
+- A case fails if the skill's gates still fail after two repairs. It never escalates to a bigger
+  model, so a result is about one model. If the endpoint fails, nothing is recorded.
+- `.github/workflows/evals.yml` runs every skill in `skills/` nightly and fails when a pass rate
+  is more than 10 points below the last nightly run. Each run becomes the next one's baseline, so
+  re-running a failed job compares with the failed run.
+
+The nightly job needs a GitHub environment named `staging` with the secret `DATABASE_URL` and the
+variables `SELF_HOSTED_SMALL_URL`, `SELF_HOSTED_MEDIUM_URL` and `SELF_HOSTED_LARGE_URL`. The
+engines accept traffic only from inside the cluster, so set the repository variable `EVAL_RUNNER`
+to the label of a runner that `infra/k8s/inference-network.yaml` lets through.
 
 ### Endpoints and model policy
 
@@ -113,7 +131,7 @@ run as `X-ADLC-Budget-Left`; without it no budget applies.
 | --- | --- | --- | --- |
 | Edge | API edge (ext-authz: auth, tenant, budget) | `src/adlc/edge/` | Budget guard done; auth stubbed |
 | Control | Tenants and identity | `src/adlc/control/identity/` | In-memory; IdP behind a protocol |
-| Control | Skill registry | `src/adlc/control/skill_registry/` | Versions in Postgres, packages in S3 by digest, `adlc-skill` CLI; eval runner and KMS signing are stubs |
+| Control | Skill registry | `src/adlc/control/skill_registry/` | Versions in Postgres, packages in S3 by digest, `adlc-skill` CLI, eval runner; KMS signing is a stub |
 | Control | Base Kit service | `src/adlc/control/basekit/` | Compiler to profile (≤1,500 tokens), configs and gate set |
 | Control | Plans and billing | `src/adlc/control/billing/` | Rating formula (**placeholder numbers**), Stripe nightly push |
 | Execution | Workflow orchestrator | `src/adlc/execution/orchestrator/workflow.py` | Temporal workflow with approval signal; activities are stubs |

@@ -101,7 +101,9 @@ class SkillManifest(BaseModel):
     context: ContextSpec = ContextSpec()
     gates: list[str] = []
     tools: list[str] = []  # tools this skill may call; engine refuses others (prompt injection)
-    evals: str | None = None
+    evals: str | None = None  # directory of golden cases (adlc.control.skill_registry.evals)
+    # Publishing is refused when the evals pass less often than this.
+    eval_pass_rate: float = Field(0.9, gt=0, le=1)
 
     @field_validator("version")
     @classmethod

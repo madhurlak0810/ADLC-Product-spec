@@ -1,4 +1,4 @@
-"""Base Kit compiler -> (org profile, lint/format configs, gate set).
+"""Base Kit compiler -> (org profile, lint/format configs, gate set, model policies).
 
 The org profile is the second half of the cached prompt prefix, so rendering must be
 deterministic: same Base Kit in, byte-identical profile out. No timestamps, ids or user names.
@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 import yaml
 
 from adlc.common.tokens import count_tokens
-from adlc.control.basekit.schema import BaseKit
+from adlc.control.basekit.schema import BaseKit, Policies
 
 MAX_PROFILE_TOKENS = 1500
 
@@ -30,11 +30,20 @@ class Gate:
 
 
 @dataclass(frozen=True)
+class CompiledPolicies:
+    """What the model gateway enforces. Not part of the profile: models never see it."""
+
+    allowed_models: tuple[str, ...]  # patterns over ModelEndpoint.policy_key, e.g. "hosted:*"
+    data_residency: str
+
+
+@dataclass(frozen=True)
 class CompiledBaseKit:
     profile: str
     profile_hash: str  # prefix-cache key
     configs: dict[str, str]  # filename -> content, written into runner sandboxes
     gates: tuple[Gate, ...]
+    policies: CompiledPolicies
 
 
 def compile_basekit(kit: BaseKit) -> CompiledBaseKit:
@@ -47,7 +56,13 @@ def compile_basekit(kit: BaseKit) -> CompiledBaseKit:
         profile_hash=hashlib.sha256(profile.encode()).hexdigest(),
         configs=render_configs(kit),
         gates=tuple(gate_set(kit)),
+        policies=compile_policies(kit.policies),
     )
+
+
+def compile_policies(policies: Policies) -> CompiledPolicies:
+    """On its own because the gateway needs only this, not the profile and its tokenizer."""
+    return CompiledPolicies(tuple(policies.allowed_models), policies.data_residency)
 
 
 def render_profile(kit: BaseKit) -> str:

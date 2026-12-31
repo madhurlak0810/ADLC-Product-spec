@@ -52,6 +52,9 @@ class BudgetDecision:
     used_fraction: float
     alert: str | None  # "80%" | "100%" | None
     reason: str = ""
+    # What the run may still spend, when it was admitted. Goes with the run to the gateway
+    # (X-ADLC-Budget-Left) and is not refreshed: a cap never stops a run midway.
+    credits_left: float = 0.0
 
 
 class BudgetGuard:
@@ -74,9 +77,12 @@ class BudgetGuard:
         if frac >= 1.0:
             return BudgetDecision(False, frac, alert, "tenant credit pool exhausted")
         pcap = caps.project_caps.get(project_id)
-        if pcap is not None and self.counter.get(pk) >= pcap:
-            return BudgetDecision(False, frac, alert, "project budget cap reached")
-        return BudgetDecision(True, frac, alert)
+        left = caps.tenant_pool - used
+        if pcap is not None:
+            left = min(left, pcap - self.counter.get(pk))
+            if left <= 0:
+                return BudgetDecision(False, frac, alert, "project budget cap reached")
+        return BudgetDecision(True, frac, alert, credits_left=left)
 
     def record(self, tenant_id: str, project_id: str, period: str, credits: float) -> None:
         """Called by the metering consumer as rated usage arrives (in-flight runs keep going)."""

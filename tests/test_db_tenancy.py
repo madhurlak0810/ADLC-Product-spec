@@ -68,17 +68,13 @@ def ctx(tenant_id: str) -> TenantContext:
 
 @pytest.fixture(scope="module")
 def seeded(pg: PgUrls) -> PgUrls:
-    # The tenant rows and one platform model are platform data, written by the owning role.
+    # The tenant rows are platform data, written by the owning role.
     with psycopg.connect(pg.migrator, autocommit=True) as conn:
         for t in (TENANT_A, TENANT_B):
             conn.execute(
                 "INSERT INTO tenant (id, tier, region, kms_key_id) VALUES (%s, 'growth', 'us', %s)",
                 (t, f"kms_{t}"),
             )
-        conn.execute(
-            "INSERT INTO model_endpoint (id, tenant_id, provider, tier, price_in, price_out)"
-            " VALUES ('hosted/small', NULL, 'hosted', 'small', 0.05, 0.10)"
-        )
     return pg
 
 
@@ -152,8 +148,8 @@ async def test_tenant_sees_none_of_other_tenants_rows(
         unscoped = (await session.execute(text(f"SELECT count(*) FROM {table}"))).scalar_one()
     assert mine == 1
     assert theirs == 0
-    # Everything visible is mine (plus platform models, which have no tenant).
-    assert unscoped == mine + (1 if table == "model_endpoint" else 0)
+    # Everything visible is mine (plus the platform models of migration 0003, with no tenant).
+    assert unscoped == mine + (3 if table == "model_endpoint" else 0)
 
 
 @module_loop

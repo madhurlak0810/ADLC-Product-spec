@@ -14,7 +14,7 @@ reached by the model gateway through an OpenAI-compatible `/v1/chat/completions`
 > `src/adlc/common/tokens.py` pins. The sizing matches what the benchmark measures
 > (`evals/benchmark/serve.sh`), and the engine is vLLM. Every value that the result can change
 > is marked `P0-02` in the manifests. When 0001 is decided, update the tier files, the download
-> Jobs, `tokens.py` and `EndpointRegistry.default` together. `tests/test_inference_manifests.py`
+> Jobs and `tokens.py`, and add a migration for the `model_endpoint` rows, together. `tests/test_inference_manifests.py`
 > fails if they disagree.
 
 ## Files

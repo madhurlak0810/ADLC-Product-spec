@@ -4,8 +4,9 @@ Creates, each only if it is missing:
   - tenant `t_dev` (the tenant the API edge resolves every dev token to) and its owner `u_dev`;
   - a Base Kit version compiled from examples/base-kit.yaml (a new version only if the YAML
     changed since the last one);
-  - the platform skill skills/adlc-spec, packaged into the MinIO `skills` bucket;
-  - the hosted model endpoints from EndpointRegistry.default.
+  - the platform skill skills/adlc-spec, packaged into the MinIO `skills` bucket.
+
+The hosted model endpoints are not seeded here: migration 0003 creates them.
 
 Running it again changes nothing. It connects as adlc_app, like every service, so row-level
 security applies: tenant-owned rows are written inside `tenant_session`.
@@ -33,7 +34,6 @@ from adlc.common.tenancy import PlanTier, Role, TenantContext
 from adlc.control.basekit.compiler import compile_basekit, load_basekit
 from adlc.control.skill_registry.manifest import SkillPackage
 from adlc.control.skill_registry.registry import EvalStatus, SkillRegistry
-from adlc.model.gateway.registry import EndpointRegistry
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE_KIT = ROOT / "examples" / "base-kit.yaml"
@@ -245,38 +245,6 @@ async def seed_skill(factory: async_sessionmaker[AsyncSession], store: S3Store) 
     log(f"skill {m.ref} -> {rec.package_uri}", "created")
 
 
-async def seed_endpoints(factory: async_sessionmaker[AsyncSession], base_url: str) -> None:
-    # Platform endpoints have tenant_id NULL, which the RLS policy shows to every tenant.
-    async with factory() as s, s.begin():
-        for e in EndpointRegistry.default(base_url).for_tenant(DEMO.tenant_id):
-            if e.tenant_id is not None:
-                continue
-            r = await s.execute(
-                text(
-                    "INSERT INTO model_endpoint (id, tenant_id, provider, tier, price_in, price_out)"
-                    " VALUES (:id, NULL, :provider, :tier, :price_in, :price_out)"
-                    " ON CONFLICT (id) DO UPDATE SET provider = EXCLUDED.provider,"
-                    "   tier = EXCLUDED.tier, price_in = EXCLUDED.price_in,"
-                    "   price_out = EXCLUDED.price_out"
-                    " WHERE (model_endpoint.provider, model_endpoint.tier, model_endpoint.price_in,"
-                    "        model_endpoint.price_out)"
-                    "   IS DISTINCT FROM (EXCLUDED.provider, EXCLUDED.tier, EXCLUDED.price_in,"
-                    "        EXCLUDED.price_out)"
-                    " RETURNING (xmax = 0) AS inserted"
-                ),
-                {
-                    "id": e.id,
-                    "provider": e.provider,
-                    "tier": e.tier.label(),
-                    "price_in": e.price_in,
-                    "price_out": e.price_out,
-                },
-            )
-            row = r.first()
-            status = "exists" if row is None else ("created" if row.inserted else "updated")
-            log(f"endpoint {e.id} ({e.tier.label()})", status)
-
-
 async def main() -> int:
     settings = get_settings()
     try:
@@ -300,7 +268,6 @@ async def main() -> int:
         await seed_tenant(factory)
         await seed_base_kit(factory)
         await seed_skill(factory, store)
-        await seed_endpoints(factory, settings.self_hosted_base_url)
     finally:
         await engine.dispose()
     print("Done.")

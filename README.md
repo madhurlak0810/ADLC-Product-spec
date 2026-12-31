@@ -75,6 +75,22 @@ restart; the KV mounts come back by themselves.
   (`src/adlc/common/redaction.py`). To check a run, save its logs and run
   `make secret-scan LOGS='gateway.log edge.log'`.
 
+### Skills
+
+```bash
+adlc-skill publish skills/adlc-spec     # run its evals, upload the package, record the version
+adlc-skill list                         # the latest version of each skill; --owner t_dev adds a tenant's
+```
+
+A published version never changes: to change a skill, raise `version` in its `skill.yaml`.
+Metadata is in Postgres (`skill`, `skill_version`), and the package is in the object store at
+`skills/sha256/<digest>.tar.gz`. `SkillRegistry.load` keeps downloads in `SKILL_CACHE_DIR` and
+refuses a package whose digest is not the published one. Runs take versions from
+`SkillRegistry.pin`, which refuses any whose evals did not pass.
+
+There is no real eval runner yet. In dev, publishing only checks that the package has golden
+cases; outside dev, `adlc-skill publish` refuses.
+
 ### Endpoints and model policy
 
 The gateway routes on two things in Postgres (`src/adlc/model/gateway/registry.py`): the
@@ -97,7 +113,7 @@ run as `X-ADLC-Budget-Left`; without it no budget applies.
 | --- | --- | --- | --- |
 | Edge | API edge (ext-authz: auth, tenant, budget) | `src/adlc/edge/` | Budget guard done; auth stubbed |
 | Control | Tenants and identity | `src/adlc/control/identity/` | In-memory; IdP behind a protocol |
-| Control | Skill registry | `src/adlc/control/skill_registry/` | Manifest, progressive loading, eval-gated immutable publish |
+| Control | Skill registry | `src/adlc/control/skill_registry/` | Versions in Postgres, packages in S3 by digest, `adlc-skill` CLI; eval runner and KMS signing are stubs |
 | Control | Base Kit service | `src/adlc/control/basekit/` | Compiler to profile (≤1,500 tokens), configs and gate set |
 | Control | Plans and billing | `src/adlc/control/billing/` | Rating formula (**placeholder numbers**), Stripe nightly push |
 | Execution | Workflow orchestrator | `src/adlc/execution/orchestrator/workflow.py` | Temporal workflow with approval signal; activities are stubs |

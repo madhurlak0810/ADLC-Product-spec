@@ -43,6 +43,7 @@ dev = [
 adlc-edge = "adlc.edge.app:main"
 adlc-gateway = "adlc.model.gateway.app:main"
 adlc-basekit = "adlc.control.basekit.cli:main"
+adlc-skill = "adlc.control.skill_registry.cli:main"
 
 [build-system]
 requires = ["hatchling"]
@@ -58,6 +59,7 @@ asyncio_default_fixture_loop_scope = "function"
 markers = [
   "db: needs Postgres (ADLC_TEST_ADMIN_URL or Docker); see tests/conftest.py",
   "vault: needs Vault (ADLC_TEST_VAULT_ADDR, the compose one, or Docker); see tests/conftest.py",
+  "s3: needs MinIO (ADLC_TEST_S3_URL, the compose one, or Docker); see tests/conftest.py",
 ]
 
 [tool.ruff]

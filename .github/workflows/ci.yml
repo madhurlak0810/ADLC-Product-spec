@@ -50,11 +50,12 @@ jobs:
 
       - name: Test (pytest)
         if: ${{ !cancelled() }}
-        # Database and Vault tests start Postgres and Vault with testcontainers (Docker is on
-        # ubuntu-latest). ADLC_REQUIRE_DB / ADLC_REQUIRE_VAULT make them fail rather than skip
-        # if they cannot start.
+        # Database, Vault and object store tests start Postgres, Vault and MinIO with
+        # testcontainers (Docker is on ubuntu-latest). ADLC_REQUIRE_DB / _VAULT / _S3 make them
+        # fail rather than skip if they cannot start.
         env:
           ADLC_REQUIRE_DB: "1"
           ADLC_REQUIRE_VAULT: "1"
+          ADLC_REQUIRE_S3: "1"
           ADLC_REQUIRE_TOKENIZER: "1"
         run: make test

@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -22,6 +23,25 @@ import yaml
 from pydantic import BaseModel, Field, field_validator
 
 from adlc.model.tiers import Tier
+
+# Semantic Versioning 2.0.0 without build metadata: two versions that differ only in +build have
+# the same precedence, so "latest" could not choose between them.
+_ID = r"(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)"
+_SEMVER = re.compile(
+    rf"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-({_ID}(?:\.{_ID})*))?", re.ASCII
+)
+
+
+def semver_key(version: str) -> tuple:
+    """Sort key with semver precedence. Raises ValueError for anything but X.Y.Z[-prerelease]."""
+    m = _SEMVER.fullmatch(version)
+    if not m:
+        raise ValueError(f"version {version!r} is not MAJOR.MINOR.PATCH[-prerelease]")
+    core = tuple(int(x) for x in m.group(1, 2, 3))
+    if m.group(4) is None:
+        return (core, 1, ())  # a release sorts after its pre-releases
+    ids = ((0, int(i), "") if i.isdigit() else (1, 0, i) for i in m.group(4).split("."))
+    return (core, 0, tuple(ids))
 
 
 class Phase(StrEnum):
@@ -71,7 +91,7 @@ class ContextSpec(BaseModel):
 
 
 class SkillManifest(BaseModel):
-    name: str
+    name: str = Field(pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$")
     version: str
     phase: Phase
     description: str  # the only text the router sees during selection
@@ -82,6 +102,12 @@ class SkillManifest(BaseModel):
     gates: list[str] = []
     tools: list[str] = []  # tools this skill may call; engine refuses others (prompt injection)
     evals: str | None = None
+
+    @field_validator("version")
+    @classmethod
+    def _version(cls, v: str) -> str:
+        semver_key(v)
+        return v
 
     @property
     def ref(self) -> str:

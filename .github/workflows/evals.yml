@@ -1,0 +1,51 @@
+name: Skill evals
+
+on:
+  schedule:
+    - cron: "17 3 * * *" # nightly, 03:17 UTC
+  workflow_dispatch:
+
+# One at a time: each run is compared with the one before it.
+concurrency:
+  group: skill-evals
+
+permissions:
+  contents: read
+
+jobs:
+  evals:
+    name: every platform skill, on staging
+    # Staging's engines are private to the cluster, so this needs a runner that can reach them
+    # (README, "Skills").
+    runs-on: ${{ vars.EVAL_RUNNER || 'ubuntu-latest' }}
+    environment: staging
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-tokenizers-${{ hashFiles('src/adlc/common/tokens.py') }}
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .
+
+      # Fails when a skill's pass rate is more than 10 points below its last nightly run.
+      - name: Run evals
+        # ADLC_ENV stays `dev`: `staging` would demand Vault and object store credentials, which
+        # evals do not use and this job should not hold.
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          SELF_HOSTED_SMALL_URL: ${{ vars.SELF_HOSTED_SMALL_URL }}
+          SELF_HOSTED_MEDIUM_URL: ${{ vars.SELF_HOSTED_MEDIUM_URL }}
+          SELF_HOSTED_LARGE_URL: ${{ vars.SELF_HOSTED_LARGE_URL }}
+        run: adlc-skill eval --nightly --markdown "$GITHUB_STEP_SUMMARY" skills/*/

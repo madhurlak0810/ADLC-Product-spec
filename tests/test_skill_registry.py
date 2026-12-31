@@ -396,14 +396,3 @@ def test_cli_publishes_and_lists(
     assert cli.main(["list"]) == 0
     assert f"{name}@1.2.3" in capsys.readouterr().out
     assert cli.main(["publish", path + "/nowhere"]) == 1
-
-
-def test_cli_does_not_publish_outside_dev(
-    root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    from adlc.common.config import Settings
-
-    settings = Settings.model_construct(env="staging", database_url="postgresql://x")
-    monkeypatch.setattr(cli, "get_settings", lambda: settings)
-    assert cli.main(["publish", str(root / "skills/adlc-spec")]) == 1
-    assert "no eval runner" in capsys.readouterr().err

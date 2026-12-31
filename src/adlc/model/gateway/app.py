@@ -13,7 +13,7 @@ import time
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import StreamingResponse
@@ -38,7 +38,12 @@ from adlc.model.autorouter.router import (
     RouteRequest,
     StaticPassRates,
 )
-from adlc.model.gateway.registry import EndpointRegistry, PolicyStore
+from adlc.model.gateway.registry import (
+    EndpointRegistry,
+    PolicyStore,
+    RoutingChangeListener,
+    RoutingDataError,
+)
 from adlc.model.gateway.schema import requested_schema
 from adlc.model.gateway.service import (
     CallContext,
@@ -51,8 +56,9 @@ from adlc.model.tiers import Tier
 log = logging.getLogger(__name__)
 
 _settings = get_settings()  # stops start-up with a clear message if config is missing
-_registry = EndpointRegistry.from_settings(_settings)
+_registry = EndpointRegistry(_settings)
 _policies = PolicyStore()
+_changes = RoutingChangeListener(_settings.database_url, _registry, _policies)
 _adapter = OpenAICompatibleAdapter()
 # Its own adapter, so SELF_HOSTED_API_KEY (dev only) is never sent to a BYO or frontier endpoint.
 _hosted_adapter = OpenAICompatibleAdapter(api_key=_settings.self_hosted_api_key)
@@ -66,10 +72,12 @@ gateway = ModelGateway(
 
 @asynccontextmanager
 async def _lifespan(_: FastAPI) -> AsyncIterator[None]:
-    await asyncio.to_thread(gateway.sink.start)
+    _changes.start()
     try:
+        await asyncio.to_thread(gateway.sink.start)
         yield
     finally:
+        await _changes.stop()
         await gateway.drain()
         await asyncio.to_thread(gateway.sink.close)
 
@@ -90,11 +98,13 @@ class ChatCompletionBody(BaseModel):
 @app.post("/v1/chat/completions")
 async def chat_completions(
     body: ChatCompletionBody,
-    x_adlc_tenant: str = Header(...),
+    x_adlc_tenant: str = Header(..., min_length=1),
     x_adlc_project: str = Header(...),
     x_adlc_step_run: str = Header(...),
     x_adlc_call_index: int = Header(0),
     x_adlc_skill: str = Header("adhoc@0.0.0"),
+    # Credits left when the edge admitted the run. Absent: no budget applies to this call.
+    x_adlc_budget_left: Annotated[float | None, Header(allow_inf_nan=False)] = None,
 ):
     min_tier = Tier.SMALL if body.model == "auto" else Tier.parse(body.model)
     est_in = sum(len(str(m.get("content", ""))) for m in body.messages) // 4
@@ -102,13 +112,20 @@ async def chat_completions(
         schema = requested_schema(body.response_format)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
+    budget_left = float("inf") if x_adlc_budget_left is None else x_adlc_budget_left
+    try:
+        policy = await _policies.get(x_adlc_tenant, budget_left)
+        endpoints = await _registry.for_tenant(x_adlc_tenant)
+    except RoutingDataError as e:
+        log.exception("cannot route for tenant %s", x_adlc_tenant)
+        raise HTTPException(status_code=503, detail=str(e)) from e
     call = (
         CallContext(
             x_adlc_tenant, x_adlc_project, x_adlc_step_run, x_adlc_call_index, x_adlc_skill
         ),
         RouteRequest(x_adlc_tenant, x_adlc_skill, min_tier, est_in, body.max_tokens),
-        _policies.get(x_adlc_tenant),
-        _registry.for_tenant(x_adlc_tenant),
+        policy,
+        endpoints,
         ChatRequest(body.messages, body.max_tokens, schema, body.temperature),
     )
     try:

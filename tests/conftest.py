@@ -39,6 +39,20 @@ def endpoints() -> list[ModelEndpoint]:
     ]
 
 
+@pytest.fixture
+def hosted_endpoints() -> list[ModelEndpoint]:
+    """Like the platform endpoints of migration 0003, for tests that need no database."""
+    return [
+        ModelEndpoint(id, "hosted", tier, price_in, price_out, window,
+                      base_url="http://engine/v1", supports_json_schema=True)
+        for id, tier, price_in, price_out, window in (
+            ("hosted/small", Tier.SMALL, 0.05, 0.10, 32_768),
+            ("hosted/coder-medium", Tier.MEDIUM, 0.20, 0.60, 65_536),
+            ("hosted/coder-large", Tier.LARGE, 0.60, 1.80, 131_072),
+        )
+    ]  # fmt: skip
+
+
 # --- Postgres ------------------------------------------------------------------------------
 #
 # `pg` gives a throwaway database, bootstrapped and migrated to head, on a real Postgres:

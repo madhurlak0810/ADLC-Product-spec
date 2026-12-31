@@ -13,6 +13,13 @@ def kit(root):
     return load_basekit((root / "examples/base-kit.yaml").read_text())
 
 
+def test_policies_are_compiled_but_not_shown_to_models(root):
+    c = compile_basekit(kit(root))
+    assert c.policies.allowed_models == ("hosted:*", "byo:acme-azure")
+    assert c.policies.data_residency == "us"
+    assert "byo:acme-azure" not in c.profile
+
+
 def test_compile_is_deterministic_and_small(root):
     a, b = compile_basekit(kit(root)), compile_basekit(kit(root))
     assert a.profile == b.profile and a.profile_hash == b.profile_hash

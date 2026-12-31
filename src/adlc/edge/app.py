@@ -40,7 +40,8 @@ async def start_run(body: StartRunBody, authorization: str = Header("")):
     decision = guard.check_new_run(tenant_id, body.project_id, period, _caps(tenant_id))
     if not decision.allowed:
         raise HTTPException(402, decision.reason)
-    # TODO: temporal client.start_workflow(ADLCRunWorkflow.run, RunInput(...))
+    # TODO: temporal client.start_workflow(ADLCRunWorkflow.run, RunInput(...,
+    #   budget_credits_left=decision.credits_left))
     return {"status": "accepted", "budget_alert": decision.alert}
 
 

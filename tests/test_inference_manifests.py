@@ -1,7 +1,7 @@
-"""infra/k8s inference manifests agree with the gateway registry and serve what the platform needs.
+"""infra/k8s inference manifests agree with the model_endpoint table and serve what the platform needs.
 
-These are static checks (no cluster): a tier whose served name or context length drifts from
-the registry would 404 or reject long prompts only once deployed.
+These need no cluster: a tier whose served name or context length drifts from
+the table would 404 or reject long prompts only once deployed.
 """
 
 from __future__ import annotations
@@ -12,15 +12,15 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import psycopg
 import pytest
 import yaml
+from conftest import PgUrls
 from pydantic import SecretStr
 
-from adlc.common.config import load_settings
 from adlc.common.tokens import TOKENIZERS
 from adlc.model.adapters.base import ChatRequest, OpenAICompatibleAdapter
-from adlc.model.gateway.registry import EndpointRegistry
-from adlc.model.tiers import Tier
+from adlc.model.tiers import ModelEndpoint
 
 K8S = Path(__file__).resolve().parents[1] / "infra" / "k8s"
 TIERS = {"small": "hosted/small", "medium": "hosted/coder-medium", "large": "hosted/coder-large"}
@@ -50,14 +50,17 @@ def test_kustomization_lists_every_manifest() -> None:
     assert set(k["resources"]) == on_disk
 
 
+@pytest.mark.db
 @pytest.mark.parametrize("tier", TIERS)
-def test_tier_matches_registry(tier: str) -> None:
-    eps = {e.id: e for e in EndpointRegistry.default("http://x/v1").for_tenant("t")}
-    ep = eps[TIERS[tier]]
+def test_tier_matches_migrated_endpoint(pg: PgUrls, tier: str) -> None:
+    with psycopg.connect(pg.app) as conn:
+        row = conn.execute(
+            "SELECT coalesce(served_model, split_part(id, '/', 2)), context_window, tier"
+            " FROM model_endpoint WHERE id = %s",
+            (TIERS[tier],),
+        ).fetchone()
     args = _args(tier)
-    assert args["--served-model-name"] == ep.model_name
-    assert int(args["--max-model-len"] or 0) == ep.context_window
-    assert Tier.parse(tier) == ep.tier
+    assert row == (args["--served-model-name"], int(args["--max-model-len"] or 0), tier)
 
 
 @pytest.mark.parametrize("tier", TIERS)
@@ -131,22 +134,9 @@ def test_keda_scales_each_tier_on_its_own_queue(tier: str) -> None:
 # --- gateway wiring ----------------------------------------------------------------------------
 
 
-def test_registry_uses_per_tier_urls_and_falls_back() -> None:
-    s = load_settings(
-        _env_file=None,
-        self_hosted_base_url="http://all/v1",
-        self_hosted_medium_url="http://inference-medium.inference.svc:8000/v1",
-        self_hosted_model_names={"hosted/small": "vendor/qwen-7b"},
-    )
-    eps = {e.id: e for e in EndpointRegistry.from_settings(s).for_tenant("t")}
-    assert eps["hosted/coder-medium"].base_url == "http://inference-medium.inference.svc:8000/v1"
-    assert eps["hosted/small"].base_url == "http://all/v1"
-    assert eps["hosted/coder-large"].base_url == "http://all/v1"
-    assert eps["hosted/small"].model_name == "vendor/qwen-7b"
-    assert eps["hosted/coder-large"].model_name == "coder-large"
-
-
-def test_adapter_sends_served_name_schema_and_dev_key(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_adapter_sends_served_name_schema_and_dev_key(
+    monkeypatch: pytest.MonkeyPatch, hosted_endpoints: list[ModelEndpoint]
+) -> None:
     sent: dict[str, Any] = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -161,9 +151,7 @@ def test_adapter_sends_served_name_schema_and_dev_key(monkeypatch: pytest.Monkey
     monkeypatch.setattr(
         httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler), **kw)
     )
-    ep = {e.id: e for e in EndpointRegistry.default("http://engine/v1").for_tenant("t")}[
-        "hosted/coder-medium"
-    ]
+    ep = {e.id: e for e in hosted_endpoints}["hosted/coder-medium"]
     schema = {"type": "object", "properties": {"ok": {"type": "boolean"}}}
 
     resp = asyncio.run(

@@ -66,17 +66,19 @@ def get_session_factory() -> async_sessionmaker[AsyncSession]:
 
 @asynccontextmanager
 async def tenant_session(
-    ctx: TenantContext, factory: async_sessionmaker[AsyncSession] | None = None
+    ctx: TenantContext | str, factory: async_sessionmaker[AsyncSession] | None = None
 ) -> AsyncIterator[AsyncSession]:
     """Open a session scoped to one tenant, inside a transaction that commits on exit.
 
+    `ctx` may be a bare tenant id, for internal services that act for a tenant but no user.
     `app.tenant_id` is set before the first query of the transaction. Don't commit inside the
     block; if a caller does, any transaction the session begins afterwards is scoped the same.
     """
-    if not ctx.tenant_id:
+    tenant_id = ctx if isinstance(ctx, str) else ctx.tenant_id
+    if not tenant_id:
         raise ValueError("tenant_session needs a non-empty tenant_id")
     factory = factory or get_session_factory()
-    async with factory(info={_TENANT_KEY: ctx.tenant_id}) as session, session.begin():
+    async with factory(info={_TENANT_KEY: tenant_id}) as session, session.begin():
         yield session
 
 

@@ -24,10 +24,10 @@ from adlc.model.adapters.base import (
 from adlc.model.autorouter.circuit_breaker import CircuitBreaker
 from adlc.model.autorouter.router import RouteRequest, TenantModelPolicy
 from adlc.model.gateway import app as app_module
-from adlc.model.gateway.registry import EndpointRegistry
+from adlc.model.gateway.registry import RoutingDataError
 from adlc.model.gateway.schema import requested_schema, schema_error
 from adlc.model.gateway.service import CallContext
-from adlc.model.tiers import Tier
+from adlc.model.tiers import ModelEndpoint, Tier
 
 HEADERS = {"x-adlc-tenant": "t_acme", "x-adlc-project": "p", "x-adlc-step-run": "step_1"}
 USAGE = {
@@ -89,6 +89,34 @@ def sink(monkeypatch: pytest.MonkeyPatch) -> InMemorySink:
     return sink
 
 
+@dataclass
+class Routing:
+    """Stands in for Postgres (tests/test_registry.py covers the real lookups)."""
+
+    endpoints: list[ModelEndpoint]
+    error: Exception | None = None
+
+    async def for_tenant(self, tenant_id: str) -> list[ModelEndpoint]:
+        if self.error:
+            raise self.error
+        return self.endpoints
+
+    async def get(self, tenant_id: str, budget_credits_left: float) -> TenantModelPolicy:
+        return TenantModelPolicy(["hosted:*"], "us", budget_credits_left)
+
+    def start(self) -> None: ...
+
+    async def stop(self) -> None: ...
+
+
+@pytest.fixture(autouse=True)
+def routing(monkeypatch: pytest.MonkeyPatch, hosted_endpoints: list[ModelEndpoint]) -> Routing:
+    r = Routing(hosted_endpoints)
+    for name in ("_registry", "_policies", "_changes"):
+        monkeypatch.setattr(app_module, name, r)
+    return r
+
+
 @pytest.fixture
 def client(provider: Provider, sink: InMemorySink) -> Iterator[TestClient]:
     with TestClient(app_module.app) as c:
@@ -114,6 +142,27 @@ def one_event(sink: InMemorySink) -> ModelCallUsage:
 
 def counts(e: ModelCallUsage) -> tuple[int, int, int]:
     return e.tokens.in_, e.tokens.cached, e.tokens.out
+
+
+# --- routing data --------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("left,status", [("5", 200), ("0", 422), ("-1", 422), ("nan", 422)])
+def test_budget_left_from_the_edge(
+    client: TestClient, provider: Provider, left: str, status: int
+) -> None:
+    body = {"messages": [{"role": "user", "content": "hello"}]}
+    headers = {**HEADERS, "x-adlc-budget-left": left}
+    assert client.post("/v1/chat/completions", headers=headers, json=body).status_code == status
+    assert len(provider.requests) == (1 if status == 200 else 0)
+
+
+def test_no_routing_data_is_unavailable(
+    client: TestClient, provider: Provider, routing: Routing
+) -> None:
+    routing.error = RoutingDataError("cannot read routing data from Postgres")
+    assert post(client).status_code == 503
+    assert provider.requests == []
 
 
 # --- plain calls ---------------------------------------------------------------------------------
@@ -285,7 +334,9 @@ def test_client_disconnect_stops_the_provider_and_meters_once(
     assert one_event(sink).tokens.out > 0
 
 
-def test_unread_stream_is_metered_on_close(provider: Provider, sink: InMemorySink) -> None:
+def test_unread_stream_is_metered_on_close(
+    provider: Provider, sink: InMemorySink, hosted_endpoints: list[ModelEndpoint]
+) -> None:
     provider.reply = lambda _: streamed("Hel", "lo")
 
     async def run() -> None:
@@ -293,7 +344,7 @@ def test_unread_stream_is_metered_on_close(provider: Provider, sink: InMemorySin
             CallContext("t", "p", "s", 0, "x@1.0.0"),
             RouteRequest("t", "x@1.0.0", Tier.SMALL, 1, 1),
             TenantModelPolicy(["hosted:*"], "us", 1.0),
-            EndpointRegistry.default("http://engine/v1").for_tenant("t"),
+            hosted_endpoints,
             ChatRequest([{"role": "user", "content": "hello"}], 16),
         )
         await stream.aclose()
@@ -338,8 +389,10 @@ def test_invalid_streamed_output_has_no_finish_and_no_done(
     one_event(sink)
 
 
-def test_schema_is_not_sent_to_an_endpoint_without_support(provider: Provider) -> None:
-    [ep, *_] = EndpointRegistry.default("http://engine/v1").for_tenant("t")
+def test_schema_is_not_sent_to_an_endpoint_without_support(
+    provider: Provider, hosted_endpoints: list[ModelEndpoint]
+) -> None:
+    [ep, *_] = hosted_endpoints
     req = ChatRequest([{"role": "user", "content": "x"}], 16, response_schema=SCHEMA)
     asyncio.run(OpenAICompatibleAdapter().complete(replace(ep, supports_json_schema=False), req))
     assert "response_format" not in provider.requests[0]

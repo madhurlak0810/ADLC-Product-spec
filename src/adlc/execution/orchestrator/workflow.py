@@ -22,6 +22,8 @@ class RunInput:
     project_id: str
     run_id: str
     goal: str
+    # From the edge's budget check. Activities send it to the gateway as X-ADLC-Budget-Left.
+    budget_credits_left: float | None = None
 
 
 @dataclass

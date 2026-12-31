@@ -135,6 +135,7 @@ def test_budget_blocks_new_runs_only():
     assert guard.check_new_run("t", "p1", "2026-12", caps).allowed
     guard.record("t", "p1", "2026-12", 85)
     d = guard.check_new_run("t", "p1", "2026-12", caps)
-    assert d.allowed and d.alert == "80%"
+    assert d.allowed and d.alert == "80%" and d.credits_left == 15
+    assert guard.check_new_run("t", "p2", "2026-12", caps).credits_left == 10  # the project's cap
     guard.record("t", "p1", "2026-12", 20)
     assert not guard.check_new_run("t", "p1", "2026-12", caps).allowed

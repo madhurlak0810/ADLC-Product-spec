@@ -50,8 +50,8 @@ What the stack gives you:
 
 `scripts/seed_dev.py` (`make seed`) adds the demo tenant `t_dev` (the tenant the edge resolves
 every dev token to) with owner `u_dev`, a Base Kit version compiled from
-`examples/base-kit.yaml`, the `adlc-spec` skill published to the `skills` bucket, and the hosted
-model endpoints. Vault in dev mode keeps everything in memory, so its data is gone after a
+`examples/base-kit.yaml`, and the `adlc-spec` skill published to the `skills` bucket. The hosted
+model endpoints come from migration 0003. Vault in dev mode keeps everything in memory, so its data is gone after a
 restart; the KV mounts come back by themselves.
 
 ### Settings and secrets
@@ -74,6 +74,22 @@ restart; the KV mounts come back by themselves.
   value the process loads is masked in log lines and span attributes
   (`src/adlc/common/redaction.py`). To check a run, save its logs and run
   `make secret-scan LOGS='gateway.log edge.log'`.
+
+### Endpoints and model policy
+
+The gateway routes on two things in Postgres (`src/adlc/model/gateway/registry.py`): the
+`model_endpoint` rows a tenant can see, and the `policies` block of its latest Base Kit. Both are
+cached for up to 30 s. A trigger also notifies running gateways of each change, so it normally
+applies at once, without a redeploy:
+
+```sql
+UPDATE model_endpoint SET price_in = 0.15 WHERE id = 'hosted/coder-medium';
+UPDATE model_endpoint SET enabled = false WHERE id = 'hosted/coder-large';
+```
+
+If Postgres is unreachable once the cache has expired, or a tenant's Base Kit is invalid, calls
+get a 503 rather than a default policy. Callers send the credits left when the edge admitted the
+run as `X-ADLC-Budget-Left`; without it no budget applies.
 
 ## Component map
 
@@ -137,8 +153,8 @@ Other parts of the repo:
 - Credit formula `v1` in `control/billing/rating.py` uses the Product Spec Sheet constants.
   Still open, for the pricing owner: `credits_per_1k_tokens`, `usd_per_credit` and
   `frontier_margin`.
-- Model catalogue, prices and tokenizer: pending P0-02. See `common/tokens.py` and
-  `model/gateway/registry.py`.
+- Model catalogue, prices and tokenizer: pending P0-02. The prices migration 0003 seeds are
+  placeholders. See `common/tokens.py` and `migrations/sql/0003_model_endpoint_routing.sql`.
 - Serving engine (vLLM or SGLang) and embedding dimension (`vector(1024)`): pending P0-02.
   The benchmark that decides these is in `evals/benchmark/` (`make benchmark`); the decision
   goes in `docs/decisions/0001-base-model.md`.
